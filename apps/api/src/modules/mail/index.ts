@@ -6,7 +6,118 @@ import { db, schema } from '../../db/client.js';
 import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
 import { generateStudentReportPdf } from './pdf.js';
+import { getStudentAnalysis } from '../results/index.js';
 import { MailStatusResponse } from '@elite/shared';
+
+const escapeHtml = (s: string) =>
+  String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+export function buildReportEmailHtml(params: {
+  studentName: string;
+  rollNo: string;
+  examTitle: string;
+  total?: number;
+  passed?: boolean;
+  gradeLabel?: string;
+  correctCount?: number;
+  wrongCount?: number;
+  unansweredCount?: number;
+}): { text: string; html: string } {
+  const safeName = escapeHtml(params.studentName);
+  const safeRoll = escapeHtml(params.rollNo);
+  const safeExam = escapeHtml(params.examTitle);
+  const hasStats = typeof params.total === 'number';
+  const statusColor = params.passed ? '#047857' : '#943a3a';
+  const statusBg = params.passed ? '#ecfdf5' : '#fdf2f2';
+  const statusText = params.passed ? (params.gradeLabel || 'Passed') : 'Not Passed';
+
+  const summaryBlock = hasStats
+    ? `
+      <table width="100%" cellpadding="0" cellspacing="0" style="margin:20px 0;border:1px solid #f3d1d1;border-radius:8px;overflow:hidden;border-collapse:separate;">
+        <tr>
+          <td style="padding:16px 20px;background:#fcfafa;border-bottom:1px solid #f3d1d1;">
+            <span style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:#6b6262;text-transform:uppercase;">Score Summary</span>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:16px 20px;background:#ffffff;">
+            <table width="100%" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="padding-right:16px;vertical-align:top;">
+                  <div style="font-size:11px;color:#6b6262;text-transform:uppercase;font-weight:600;margin-bottom:4px;">Final Score</div>
+                  <div style="font-size:24px;font-weight:700;color:#2a2424;">${params.total!.toFixed(1)}%</div>
+                </td>
+                <td style="padding-right:16px;vertical-align:top;">
+                  <div style="font-size:11px;color:#6b6262;text-transform:uppercase;font-weight:600;margin-bottom:6px;">Result</div>
+                  <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:${statusBg};color:${statusColor};font-size:12px;font-weight:700;">${escapeHtml(statusText)}</span>
+                </td>
+                <td style="vertical-align:top;font-size:13px;line-height:1.7;color:#2a2424;">
+                  <div><strong style="color:#047857;">${params.correctCount ?? 0}</strong> Correct</div>
+                  <div><strong style="color:#943a3a;">${params.wrongCount ?? 0}</strong> Incorrect</div>
+                  <div><strong style="color:#b45309;">${params.unansweredCount ?? 0}</strong> Unattempted</div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>`
+    : '';
+
+  const text = [
+    `Dear ${params.studentName} (${params.rollNo}),`,
+    '',
+    `Your performance report for "${params.examTitle}" is attached as a PDF.`,
+    hasStats ? `Score: ${params.total!.toFixed(1)}% | Result: ${statusText} | Correct: ${params.correctCount ?? 0}, Incorrect: ${params.wrongCount ?? 0}, Unattempted: ${params.unansweredCount ?? 0}` : '',
+    '',
+    'The attached PDF includes your full topic breakdown, focus areas for revision, and every missed or unanswered question with the correct answer.',
+    '',
+    'Best regards,',
+    'Elite Mock Test Team'
+  ].filter(Boolean).join('\n');
+
+  const html = `
+<!DOCTYPE html>
+<html>
+  <body style="margin:0;padding:24px;background:#fcfafa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#2a2424;">
+    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #f3d1d1;border-radius:12px;overflow:hidden;">
+      <tr>
+        <td style="background:#b44c4c;padding:22px 28px;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:0.12em;color:#f9e1e1;text-transform:uppercase;margin-bottom:6px;">Elite Mock Test &bull; Result Report</div>
+          <div style="font-size:19px;font-weight:700;color:#ffffff;line-height:1.3;">${safeExam}</div>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:28px;font-size:14px;line-height:1.65;color:#2a2424;">
+          <p style="margin:0 0 14px 0;">Dear <strong>${safeName}</strong>,</p>
+          <p style="margin:0 0 14px 0;">
+            Your official mock exam performance report for Roll No. <strong>${safeRoll}</strong> is ready and attached to this email as a PDF.
+          </p>
+          ${summaryBlock}
+          <p style="margin:16px 0 0 0;color:#524a4a;">
+            Open the attached PDF to review your complete topic-by-topic accuracy, key areas for revision, and all missed or unanswered questions with their correct answers.
+          </p>
+          <p style="margin:24px 0 0 0;">
+            Best regards,<br />
+            <strong style="color:#b44c4c;">Elite Mock Test Team</strong>
+          </p>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:14px 28px;background:#fcfafa;border-top:1px solid #f3d1d1;font-size:11px;color:#6b6262;text-align:center;">
+          This is an automated report from Elite Mock Test. Please do not reply to this email.
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`.trim();
+
+  return { text, html };
+}
 
 export function createMailerTransport() {
   if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
@@ -447,12 +558,6 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     }
 
     const subject = `Mock Result: ${exam.title} — ${student.rollNo}`;
-    const escapeHtml = (s: string) =>
-      s.replace(/&/g, '&amp;')
-       .replace(/</g, '&lt;')
-       .replace(/>/g, '&gt;')
-       .replace(/"/g, '&quot;')
-       .replace(/'/g, '&#39;');
 
     // Atomically claim the row so we don't collide with the background mail worker
     const [existingMail] = await db.select({ status: schema.mailQueue.status })
@@ -489,13 +594,28 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     }
 
     try {
-      const pdfBuffer = await generateStudentReportPdf(id, student.id);
+      const [pdfBuffer, analysis] = await Promise.all([
+        generateStudentReportPdf(id, student.id),
+        getStudentAnalysis(id, student.id).catch(() => null)
+      ]);
+
+      const emailContent = buildReportEmailHtml({
+        studentName: student.name,
+        rollNo: student.rollNo,
+        examTitle: exam.title,
+        total: analysis?.total,
+        passed: analysis?.passed,
+        gradeLabel: analysis?.gradeLabel,
+        correctCount: analysis?.correctCount,
+        wrongCount: analysis?.wrongCount,
+        unansweredCount: analysis?.unansweredCount
+      });
 
       const result = await sendEmail({
         to: student.email,
         subject,
-        text: `Dear ${student.name},\n\nPlease find attached your mock exam score and topic performance report.\n\nBest regards,\nElite Mock Test Team`,
-        html: `<p>Dear <b>${escapeHtml(student.name)}</b> (Roll No: <b>${escapeHtml(student.rollNo)}</b>),</p><p>Please find attached your mock exam score and topic performance report.</p><p>Best regards,<br><b>Elite Mock Test Team</b></p>`,
+        text: emailContent.text,
+        html: emailContent.html,
         attachments: [
           {
             filename: `Exam_Performance_Report_${student.rollNo}.pdf`,

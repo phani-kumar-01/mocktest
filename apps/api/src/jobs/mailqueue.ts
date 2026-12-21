@@ -1,7 +1,8 @@
 import { eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
-import { sendEmail } from '../modules/mail/index.js';
+import { sendEmail, buildReportEmailHtml } from '../modules/mail/index.js';
 import { generateStudentReportPdf } from '../modules/mail/pdf.js';
+import { getStudentAnalysis } from '../modules/results/index.js';
 
 export interface JobDefinition {
   name: string;
@@ -41,19 +42,36 @@ export const job: JobDefinition = {
 
     if (claimedItems.length === 0) return;
 
-    for (const item of claimedItems) {
+    // Send claimed batch in parallel (up to 5x faster than sequential)
+    await Promise.allSettled(claimedItems.map(async (item) => {
       try {
-        // Generate PDF
-        const pdfBuffer = await generateStudentReportPdf(item.examId, item.studentId);
+        const [pdfBuffer, analysis] = await Promise.all([
+          generateStudentReportPdf(item.examId, item.studentId),
+          getStudentAnalysis(item.examId, item.studentId).catch(() => null)
+        ]);
+
+        const emailContent = buildReportEmailHtml({
+          studentName: analysis?.studentName || 'Student',
+          rollNo: analysis?.rollNo || '',
+          examTitle: analysis?.examTitle || item.subject,
+          total: analysis?.total,
+          passed: analysis?.passed,
+          gradeLabel: analysis?.gradeLabel,
+          correctCount: analysis?.correctCount,
+          wrongCount: analysis?.wrongCount,
+          unansweredCount: analysis?.unansweredCount
+        });
 
         await sendEmail({
           to: item.toEmail,
           subject: item.subject,
-          text: `Dear Student,\n\nPlease find attached your mock exam score and topic performance report.\n\nBest regards,\nElite Mock Test Team`,
-          html: `<p>Dear Student,</p><p>Please find attached your mock exam score and topic performance report.</p><p>Best regards,<br>Elite Mock Test Team</p>`,
+          text: emailContent.text,
+          html: emailContent.html,
           attachments: [
             {
-              filename: 'Exam_Performance_Report.pdf',
+              filename: analysis?.rollNo
+                ? `Exam_Performance_Report_${analysis.rollNo}.pdf`
+                : 'Exam_Performance_Report.pdf',
               content: pdfBuffer,
               contentType: 'application/pdf'
             }
@@ -80,7 +98,7 @@ export const job: JobDefinition = {
           })
           .where(eq(schema.mailQueue.id, item.id));
       }
-    }
+    }));
   }
 };
 
