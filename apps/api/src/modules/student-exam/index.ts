@@ -490,12 +490,30 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const { id } = request.params as { id: string };
     const student = request.sessionUser!;
 
-    await db.update(schema.attempts)
+    const [updated] = await db.update(schema.attempts)
       .set({
         tabSwitches: sql`${schema.attempts.tabSwitches} + 1`,
         securityViolations: sql`${schema.attempts.securityViolations} + 1`
       })
-      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)));
+      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+      .returning();
+
+    if (updated && updated.status === 'in_progress' && (updated.securityViolations || 0) > 3) {
+      await db.update(schema.attempts)
+        .set({ status: 'auto_submitted', submittedAt: new Date() })
+        .where(and(eq(schema.attempts.id, id), eq(schema.attempts.status, 'in_progress')));
+
+      await db.insert(schema.auditLog).values({
+        actor: student.rollNo || student.name,
+        action: 'AUTO_SUBMIT_CHEAT',
+        details: {
+          attemptId: id,
+          studentId: student.id,
+          reason: 'Exceeded 3 security warnings (tab switch)',
+          violations: updated.securityViolations
+        }
+      });
+    }
 
     return reply.status(204).send();
   });
@@ -508,12 +526,13 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
 
     const isTabOrBlur = body.eventType === 'tab_switch' || body.eventType === 'window_blur';
 
-    await db.update(schema.attempts)
+    const [updated] = await db.update(schema.attempts)
       .set({
         securityViolations: sql`${schema.attempts.securityViolations} + 1`,
         tabSwitches: isTabOrBlur ? sql`${schema.attempts.tabSwitches} + 1` : sql`${schema.attempts.tabSwitches}`
       })
-      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)));
+      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+      .returning();
 
     await db.insert(schema.auditLog).values({
       actor: student.rollNo || student.name,
@@ -525,6 +544,23 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         details: body.details
       }
     });
+
+    if (updated && updated.status === 'in_progress' && (updated.securityViolations || 0) > 3) {
+      await db.update(schema.attempts)
+        .set({ status: 'auto_submitted', submittedAt: new Date() })
+        .where(and(eq(schema.attempts.id, id), eq(schema.attempts.status, 'in_progress')));
+
+      await db.insert(schema.auditLog).values({
+        actor: student.rollNo || student.name,
+        action: 'AUTO_SUBMIT_CHEAT',
+        details: {
+          attemptId: id,
+          studentId: student.id,
+          reason: `Exceeded 3 security warnings (${body.eventType})`,
+          violations: updated.securityViolations
+        }
+      });
+    }
 
     return reply.status(204).send();
   });

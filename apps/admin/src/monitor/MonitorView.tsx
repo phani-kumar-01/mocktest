@@ -219,9 +219,16 @@ export default function MonitorView() {
                       <td className="py-3 px-4 font-mono font-bold text-black">{s.rollNo}</td>
                       <td className="py-3 px-4 font-medium text-black">{s.name}</td>
                       <td className="py-3 px-4">
-                        <span className={`text-xs px-2.5 py-0.5 rounded uppercase font-bold ${statusBadge}`}>
-                          {s.status.replace('_', ' ')}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className={`text-xs px-2.5 py-0.5 rounded uppercase font-bold ${statusBadge}`}>
+                            {s.status.replace('_', ' ')}
+                          </span>
+                          {s.status === 'auto_submitted' && securityCount > 3 && (
+                            <span className="text-[10px] px-2 py-0.5 rounded uppercase font-bold bg-red-600 text-white">
+                              CHEAT
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="w-36 space-y-1">

@@ -45,6 +45,9 @@ interface StudentExamStore {
   retryQueue: QueueItem[];
   securityViolations: number;
   requireSafeBrowser: boolean;
+  lastViolationAt: number;
+  warningMessage: string | null;
+  cheatAutoSubmitted: boolean;
 
   initExam: (data: {
     attemptId: string;
@@ -66,8 +69,12 @@ interface StudentExamStore {
   submitExam: () => Promise<void>;
   logTabEvent: () => void;
   logSecurityEvent: (eventType: string, details?: string) => void;
+  dismissWarning: () => void;
   resetExam: () => void;
 }
+
+const MAX_WARNINGS = 3;
+const VIOLATION_DEBOUNCE_MS = 1500;
 
 export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   attemptId: null,
@@ -83,6 +90,9 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   retryQueue: [],
   securityViolations: 0,
   requireSafeBrowser: true,
+  lastViolationAt: 0,
+  warningMessage: null,
+  cheatAutoSubmitted: false,
 
   initExam: (data) => {
     const serverTimeMs = new Date(data.serverTime).getTime();
@@ -233,18 +243,54 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   },
 
   logTabEvent: () => {
-    const { attemptId } = get();
-    if (!attemptId) return;
-    set(state => ({ securityViolations: state.securityViolations + 1 }));
+    const { attemptId, status, lastViolationAt } = get();
+    if (!attemptId || status !== 'in_progress') return;
+    const now = Date.now();
+    if (now - lastViolationAt < VIOLATION_DEBOUNCE_MS) return;
+
+    const nextCount = get().securityViolations + 1;
+    set({
+      lastViolationAt: now,
+      securityViolations: nextCount,
+      warningMessage:
+        nextCount <= MAX_WARNINGS
+          ? `Warning ${nextCount} of ${MAX_WARNINGS}: You switched tabs or left the exam window.`
+          : 'Maximum warnings exceeded. Your exam is being auto-submitted and flagged for cheating.'
+    });
+
     api.post(`/student/attempts/${attemptId}/tab-event`).catch(() => {});
+
+    if (nextCount > MAX_WARNINGS) {
+      set({ cheatAutoSubmitted: true });
+      get().submitExam();
+    }
   },
 
   logSecurityEvent: (eventType: string, details?: string) => {
-    const { attemptId } = get();
-    if (!attemptId) return;
-    set(state => ({ securityViolations: state.securityViolations + 1 }));
+    const { attemptId, status, lastViolationAt } = get();
+    if (!attemptId || status !== 'in_progress') return;
+    const now = Date.now();
+    if (now - lastViolationAt < VIOLATION_DEBOUNCE_MS) return;
+
+    const nextCount = get().securityViolations + 1;
+    set({
+      lastViolationAt: now,
+      securityViolations: nextCount,
+      warningMessage:
+        nextCount <= MAX_WARNINGS
+          ? `Warning ${nextCount} of ${MAX_WARNINGS}: ${details || eventType.replace(/_/g, ' ')}.`
+          : 'Maximum warnings exceeded. Your exam is being auto-submitted and flagged for cheating.'
+    });
+
     api.post(`/student/attempts/${attemptId}/security-event`, { eventType, details }).catch(() => {});
+
+    if (nextCount > MAX_WARNINGS) {
+      set({ cheatAutoSubmitted: true });
+      get().submitExam();
+    }
   },
+
+  dismissWarning: () => set({ warningMessage: null }),
 
   resetExam: () => {
     clearQueue(get().attemptId);
@@ -260,7 +306,10 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       saveStatus: 'saved',
       retryQueue: [],
       securityViolations: 0,
-      requireSafeBrowser: true
+      requireSafeBrowser: true,
+      lastViolationAt: 0,
+      warningMessage: null,
+      cheatAutoSubmitted: false
     });
   }
 }));

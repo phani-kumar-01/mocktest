@@ -22,6 +22,8 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     status,
     securityViolations,
     requireSafeBrowser,
+    warningMessage,
+    cheatAutoSubmitted,
     nextQuestion,
     prevQuestion,
     toggleMarked,
@@ -29,7 +31,8 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     tickTimer,
     submitExam,
     logTabEvent,
-    logSecurityEvent
+    logSecurityEvent,
+    dismissWarning
   } = useStudentExamStore();
 
   const [showSubmitModal, setShowSubmitModal] = useState(false);
@@ -233,12 +236,30 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     };
   }, [currentIndex, questions, nextQuestion, prevQuestion, selectOption, requireSafeBrowser, logSecurityEvent]);
 
-  // Redirect on submitted
+  // Exit only by submit: warn on page close / refresh while exam is in progress
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (status === 'in_progress') {
+        e.preventDefault();
+        e.returnValue = 'You can only exit the exam by submitting it.';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [status]);
+
+  // Redirect on submitted (exit fullscreen cleanly first)
   useEffect(() => {
     if (status === 'submitted' || status === 'auto_submitted') {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+      if (cheatAutoSubmitted) {
+        alert('Your exam was automatically submitted and flagged for cheating after exceeding 3 warnings.');
+      }
       onFinished();
     }
-  }, [status, onFinished]);
+  }, [status, cheatAutoSubmitted, onFinished]);
 
   const currentQ = questions[currentIndex];
   if (!currentQ) {
@@ -253,29 +274,39 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
 
   return (
     <div className="h-screen flex flex-col bg-neutral-100 overflow-hidden select-none text-black">
-      {/* Safe Browser Fullscreen Blocker Overlay */}
-      {requireSafeBrowser && !isFullscreen && (
+      {/* Safe Browser Warning / Fullscreen Blocker Overlay */}
+      {requireSafeBrowser && (!isFullscreen || warningMessage) && (
         <div className="fixed inset-0 z-50 bg-neutral-950/85 backdrop-blur-md flex items-center justify-center p-6 text-center">
-          <div className="bg-white max-w-md w-full rounded border-2 border-red-600 p-8 space-y-5 shadow-2xl">
-            <div className="w-16 h-16 bg-red-100 text-red-600 border-2 border-red-600 rounded-full flex items-center justify-center mx-auto text-3xl font-black">
-              ⚠️
+          <div className="bg-white max-w-md w-full rounded-xl border border-red-200 p-8 space-y-5 shadow-2xl">
+            <div className="w-14 h-14 bg-red-50 text-brand-700 border border-red-200 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
+              !
             </div>
             <div>
-              <h2 className="text-xl font-black text-black uppercase tracking-tight">Safe Browser Lockdown Active</h2>
-              <p className="text-xs text-neutral-600 mt-2 font-medium">
-                You have exited full-screen mode or focus was lost. Your exam is temporarily suspended until you return to full-screen. This violation has been recorded in the proctor audit log.
+              <h2 className="text-xl font-bold text-[#2a2424] tracking-tight">
+                {securityViolations > 3 ? 'Flagged for Cheating — Auto-Submitting' : `Security Warning ${Math.min(securityViolations, 3)} of 3`}
+              </h2>
+              <p className="text-sm text-neutral-600 mt-2 leading-relaxed">
+                {warningMessage || 'You exited full-screen mode or switched away from the exam.'}{' '}
+                {securityViolations <= 3
+                  ? `You have ${Math.max(0, 3 - securityViolations)} warning(s) remaining. On the next violation after 3 warnings, your exam will be auto-submitted and marked as cheat.`
+                  : 'Your exam is now being submitted automatically.'}
               </p>
             </div>
-            <div className="bg-neutral-100 p-3 rounded text-xs text-neutral-800 font-bold border border-neutral-300 flex items-center justify-between">
-              <span>Security Warnings:</span>
-              <span className="text-red-600 text-sm font-black">{securityViolations} recorded</span>
+            <div className="bg-[#fcfafa] p-3 rounded-lg text-xs text-[#2a2424] font-semibold border border-red-100 flex items-center justify-between">
+              <span>Violations Recorded</span>
+              <span className="text-brand-700 text-sm font-bold">{securityViolations} / 3 max warnings</span>
             </div>
-            <button
-              onClick={enterFullscreen}
-              className="btn-primary btn-lg w-full"
-            >
-              Return to Fullscreen
-            </button>
+            {securityViolations <= 3 && (
+              <button
+                onClick={async () => {
+                  dismissWarning();
+                  await enterFullscreen();
+                }}
+                className="btn-primary btn-lg w-full"
+              >
+                I Understand — Return to Exam
+              </button>
+            )}
           </div>
         </div>
       )}
