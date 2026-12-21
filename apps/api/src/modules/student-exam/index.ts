@@ -495,10 +495,14 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         tabSwitches: sql`${schema.attempts.tabSwitches} + 1`,
         securityViolations: sql`${schema.attempts.securityViolations} + 1`
       })
-      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+      .where(and(
+        eq(schema.attempts.id, id),
+        eq(schema.attempts.studentId, student.id),
+        eq(schema.attempts.status, 'in_progress')
+      ))
       .returning();
 
-    if (updated && updated.status === 'in_progress' && (updated.securityViolations || 0) > 3) {
+    if (updated && (updated.securityViolations || 0) > 3) {
       await db.update(schema.attempts)
         .set({ status: 'auto_submitted', submittedAt: new Date() })
         .where(and(eq(schema.attempts.id, id), eq(schema.attempts.status, 'in_progress')));
@@ -531,8 +535,16 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         securityViolations: sql`${schema.attempts.securityViolations} + 1`,
         tabSwitches: isTabOrBlur ? sql`${schema.attempts.tabSwitches} + 1` : sql`${schema.attempts.tabSwitches}`
       })
-      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+      .where(and(
+        eq(schema.attempts.id, id),
+        eq(schema.attempts.studentId, student.id),
+        eq(schema.attempts.status, 'in_progress')
+      ))
       .returning();
+
+    if (!updated) {
+      return reply.status(204).send();
+    }
 
     await db.insert(schema.auditLog).values({
       actor: student.rollNo || student.name,
@@ -545,7 +557,7 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       }
     });
 
-    if (updated && updated.status === 'in_progress' && (updated.securityViolations || 0) > 3) {
+    if ((updated.securityViolations || 0) > 3) {
       await db.update(schema.attempts)
         .set({ status: 'auto_submitted', submittedAt: new Date() })
         .where(and(eq(schema.attempts.id, id), eq(schema.attempts.status, 'in_progress')));

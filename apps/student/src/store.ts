@@ -226,8 +226,9 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   },
 
   submitExam: async () => {
-    const { attemptId, flushQueue } = get();
-    if (!attemptId) return;
+    const { attemptId, status, flushQueue } = get();
+    if (!attemptId || status === 'submitted' || status === 'auto_submitted') return;
+    set({ status: 'submitting' });
     try {
       await flushQueue();
       await api.post(`/student/attempts/${attemptId}/submit`);
@@ -235,7 +236,7 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       clearQueue(attemptId);
     } catch (err) {
       console.error('Submit failed:', err);
-      // Allow retry if auto-submit failed transiently
+      // Allow retry if submit failed transiently
       if (get().status === 'submitting') {
         set({ status: 'in_progress' });
       }
