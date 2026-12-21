@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR_RENDER_API_SERVICE.onrender.com/api/:path*"
+      "destination": "https://mocktest-51hb.onrender.com/api/:path*"
     },
     {
       "source": "/((?!api/).*)",
