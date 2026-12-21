@@ -10,7 +10,6 @@ import { generateStudentReportPdf } from '../../apps/api/src/modules/mail/pdf.js
 describe('E2E Exam Lifecycle Flow (Phase 2 Integration)', () => {
   let app: FastifyInstance;
   let adminSid: string;
-  let subjectId: string;
   let examId: string;
   let student1Sid: string;
   let student1Id: string;
@@ -77,35 +76,16 @@ describe('E2E Exam Lifecycle Flow (Phase 2 Integration)', () => {
     });
     student2Sid = s2Login.cookies.find(c => c.name === 'sid')!.value;
 
-    // 3. Create Subject & Questions
-    const [subj] = await db.insert(schema.subjects).values({ name: 'E2E Software Engineering' }).returning();
-    subjectId = subj.id;
-
-    for (let i = 1; i <= 6; i++) {
-      const [q] = await db.insert(schema.questions).values({
-        subjectId,
-        topic: i <= 3 ? 'Architecture' : 'Testing',
-        bodyMd: `Question body ${i} about software engineering`,
-        optionA: 'Option 1',
-        optionB: 'Option 2',
-        optionC: 'Option 3',
-        optionD: 'Option 4',
-        correct: 'a',
-        marks: '1',
-        negative: '0'
-      }).returning();
-      questionIds.push(q.id);
-    }
   });
 
-  it('Step 1: Admin creates an exam with FIXED_END policy and assigns question pool', async () => {
+  it('Step 1: Admin creates an exam with FIXED_END policy and uploads its MCQ questions', async () => {
     const res = await app.inject({
       method: 'POST',
       url: '/api/admin/exams',
       cookies: { sid: adminSid },
       payload: {
         title: 'Software Engineering Comprehensive Exam',
-        subjectId,
+        subject: 'E2E Software Engineering',
         durationMinutes: 60,
         questionsPerStudent: 6,
         joinPolicy: 'FIXED_END',
@@ -118,14 +98,29 @@ describe('E2E Exam Lifecycle Flow (Phase 2 Integration)', () => {
     examId = body.id;
     expect(body.status).toBe('draft');
 
-    // Assign pool
-    const poolRes = await app.inject({
-      method: 'PUT',
+    for (let i = 1; i <= 6; i++) {
+      const [q] = await db.insert(schema.examQuestions).values({
+        examId,
+        topic: i <= 3 ? 'Architecture' : 'Testing',
+        bodyMd: `Question body ${i} about software engineering`,
+        optionA: 'Option 1',
+        optionB: 'Option 2',
+        optionC: 'Option 3',
+        optionD: 'Option 4',
+        correct: 'a',
+        marks: '1',
+        negative: '0'
+      }).returning();
+      questionIds.push(q.id);
+    }
+
+    const getQ = await app.inject({
+      method: 'GET',
       url: `/api/admin/exams/${examId}/questions`,
-      cookies: { sid: adminSid },
-      payload: { questionIds }
+      cookies: { sid: adminSid }
     });
-    expect(poolRes.statusCode).toBe(200);
+    expect(getQ.statusCode).toBe(200);
+    expect(JSON.parse(getQ.body).total).toBe(6);
   });
 
   it('Step 2: Before start, students see idle home state', async () => {

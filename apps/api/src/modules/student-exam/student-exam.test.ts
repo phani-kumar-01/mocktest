@@ -38,13 +38,23 @@ describe('Student Exam Engine Module (Agent B)', () => {
     });
     studentSid = loginRes.cookies.find(c => c.name === 'sid')!.value;
 
-    // Create subject & questions
-    const [subject] = await db.insert(schema.subjects).values({ name: 'Algorithms' }).returning();
-    
-    // Insert 5 test questions with known correct answers
+    // Create exam in live status
+    const [exam] = await db.insert(schema.exams).values({
+      title: 'Algorithms Live Test',
+      subject: 'Algorithms',
+      status: 'live',
+      startedAt: new Date(),
+      durationMinutes: 30,
+      questionsPerStudent: 5,
+      joinPolicy: 'FIXED_END',
+      batchFilter: '2026'
+    }).returning();
+    examId = exam.id;
+
+    // Insert 5 test questions directly into this exam
     for (let i = 1; i <= 5; i++) {
-      const [q] = await db.insert(schema.questions).values({
-        subjectId: subject.id,
+      const [q] = await db.insert(schema.examQuestions).values({
+        examId,
         topic: 'Sorting',
         bodyMd: `What is the complexity of algorithm ${i}?`,
         optionA: 'O(1)',
@@ -57,24 +67,6 @@ describe('Student Exam Engine Module (Agent B)', () => {
       }).returning();
       questionIds.push(q.id);
     }
-
-    // Create exam in live status
-    const [exam] = await db.insert(schema.exams).values({
-      title: 'Algorithms Live Test',
-      subjectId: subject.id,
-      status: 'live',
-      startedAt: new Date(),
-      durationMinutes: 30,
-      questionsPerStudent: 5,
-      joinPolicy: 'FIXED_END',
-      batchFilter: '2026'
-    }).returning();
-    examId = exam.id;
-
-    // Set pool
-    await db.insert(schema.examQuestions).values(
-      questionIds.map(qid => ({ examId, questionId: qid }))
-    );
   });
 
   it('GET /api/student/home returns live exam state with enter capability', async () => {

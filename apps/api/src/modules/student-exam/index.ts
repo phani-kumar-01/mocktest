@@ -207,27 +207,30 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       throw new AppError(403, 'ENTRY_DENIED', entry.reason || 'Cannot enter exam at this time');
     }
 
-    // Fetch exam pool with group_id for group-aware clustering
+    // Fetch exam MCQ questions with group_id for group-aware clustering
     const poolRows = await db.select({
-      questionId: schema.examQuestions.questionId,
-      groupId: schema.questions.groupId
+      questionId: schema.examQuestions.id,
+      groupId: schema.examQuestions.groupId
     })
       .from(schema.examQuestions)
-      .innerJoin(schema.questions, eq(schema.examQuestions.questionId, schema.questions.id))
       .where(eq(schema.examQuestions.examId, examId));
 
     if (poolRows.length === 0) {
-      throw new AppError(400, 'NO_QUESTIONS', 'Exam question pool is empty');
+      throw new AppError(400, 'NO_QUESTIONS', 'Exam has no questions uploaded yet');
     }
 
     const poolQuestions = poolRows.map(p => ({ id: p.questionId, groupId: p.groupId }));
+    const effectiveCount =
+      exam.questionsPerStudent && exam.questionsPerStudent > 0
+        ? Math.min(exam.questionsPerStudent, poolQuestions.length)
+        : poolQuestions.length;
 
     // Seeded shuffle for question & option order (preserves group clusters)
     const { seed, questionOrder } = generateQuestionOrder({
       examId,
       studentId: student.id,
       poolQuestions,
-      questionsPerStudent: exam.questionsPerStudent,
+      questionsPerStudent: effectiveCount,
       shuffleQuestions: exam.shuffleQuestions !== false,
       shuffleOptions: exam.shuffleOptions !== false
     });
@@ -310,21 +313,21 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const qids = qOrder.map(q => q.qid);
 
     const qRows = await db.select({
-      id: schema.questions.id,
-      groupId: schema.questions.groupId,
-      paragraph: schema.questions.paragraph,
-      concept: schema.questions.concept,
-      topic: schema.questions.topic,
-      bodyMd: schema.questions.bodyMd,
-      codeSnippet: schema.questions.codeSnippet,
-      codeLang: schema.questions.codeLang,
-      optionA: schema.questions.optionA,
-      optionB: schema.questions.optionB,
-      optionC: schema.questions.optionC,
-      optionD: schema.questions.optionD
+      id: schema.examQuestions.id,
+      groupId: schema.examQuestions.groupId,
+      paragraph: schema.examQuestions.paragraph,
+      concept: schema.examQuestions.concept,
+      topic: schema.examQuestions.topic,
+      bodyMd: schema.examQuestions.bodyMd,
+      codeSnippet: schema.examQuestions.codeSnippet,
+      codeLang: schema.examQuestions.codeLang,
+      optionA: schema.examQuestions.optionA,
+      optionB: schema.examQuestions.optionB,
+      optionC: schema.examQuestions.optionC,
+      optionD: schema.examQuestions.optionD
     })
-      .from(schema.questions)
-      .where(inArray(schema.questions.id, qids));
+      .from(schema.examQuestions)
+      .where(inArray(schema.examQuestions.id, qids));
 
     const qMap = new Map(qRows.map(q => [q.id, q]));
 

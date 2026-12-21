@@ -43,14 +43,27 @@ describe('Results & Scoring Module (Agent H)', () => {
     }).returning();
     studentId = student.id;
 
-    // Create subject & questions
-    const [subject] = await db.insert(schema.subjects).values({ name: 'Data Mining' }).returning();
-    
-    // 4 questions in topic "Clustering" (1 mark each)
+    // Normalised exam (0-100% pure exam score, no assignment weightage required)
+    const [exam] = await db.insert(schema.exams).values({
+      title: 'Data Mining Exam',
+      subject: 'Data Mining',
+      status: 'ended',
+      durationMinutes: 60,
+      questionsPerStudent: 4,
+      assignmentMarks: '0',
+      assignmentMax: '0',
+      examMax: '100',
+      passTotal: '40',
+      passAssignmentMin: '0',
+      passExamMin: '40'
+    }).returning();
+    examId = exam.id;
+
+    // 4 questions in topic "Clustering" (1 mark each) directly attached to this exam
     const qids: string[] = [];
     for (let i = 1; i <= 4; i++) {
-      const [q] = await db.insert(schema.questions).values({
-        subjectId: subject.id,
+      const [q] = await db.insert(schema.examQuestions).values({
+        examId,
         topic: 'Clustering',
         subtopic: 'K-Means',
         bodyMd: `Clustering question ${i}`,
@@ -64,26 +77,6 @@ describe('Results & Scoring Module (Agent H)', () => {
       }).returning();
       qids.push(q.id);
     }
-
-    // Normalised exam (0-100% pure exam score, no assignment weightage required)
-    const [exam] = await db.insert(schema.exams).values({
-      title: 'Data Mining Exam',
-      subjectId: subject.id,
-      status: 'ended',
-      durationMinutes: 60,
-      questionsPerStudent: 4,
-      assignmentMarks: '0',
-      assignmentMax: '0',
-      examMax: '100',
-      passTotal: '40',
-      passAssignmentMin: '0',
-      passExamMin: '40'
-    }).returning();
-    examId = exam.id;
-
-    await db.insert(schema.examQuestions).values(
-      qids.map(qid => ({ examId, questionId: qid }))
-    );
 
     // Create attempt for student where student answered 3 correct and 1 wrong
     // Raw score = 3, maxRaw = 4 -> examScaled = (3/4)*100 = 75
@@ -170,10 +163,9 @@ describe('Results & Scoring Module (Agent H)', () => {
   });
 
   it('exports full 5-sheet Excel workbook cleanly (including 0-attempt empty exam)', async () => {
-    const [subject] = await db.select().from(schema.subjects).limit(1);
     const [emptyExam] = await db.insert(schema.exams).values({
       title: 'Empty Export Check',
-      subjectId: subject.id,
+      subject: 'Data Mining',
       status: 'ended',
       durationMinutes: 30,
       questionsPerStudent: 5,
@@ -209,23 +201,9 @@ describe('Results & Scoring Module (Agent H)', () => {
   });
 
   it('handles all-unanswered (0%) and negative marking clamping to >= 0', async () => {
-    const [subject] = await db.select().from(schema.subjects).limit(1);
-    const [negQ] = await db.insert(schema.questions).values({
-      subjectId: subject.id,
-      topic: 'EdgeTopic',
-      bodyMd: 'Negative marking test question',
-      optionA: 'A',
-      optionB: 'B',
-      optionC: 'C',
-      optionD: 'D',
-      correct: 'a',
-      marks: '1',
-      negative: '2'
-    }).returning();
-
     const [negExam] = await db.insert(schema.exams).values({
       title: 'Negative Clamping Exam',
-      subjectId: subject.id,
+      subject: 'Edge',
       status: 'ended',
       durationMinutes: 30,
       questionsPerStudent: 1,
@@ -238,7 +216,18 @@ describe('Results & Scoring Module (Agent H)', () => {
       passExamMin: '40'
     }).returning();
 
-    await db.insert(schema.examQuestions).values({ examId: negExam.id, questionId: negQ.id });
+    const [negQ] = await db.insert(schema.examQuestions).values({
+      examId: negExam.id,
+      topic: 'EdgeTopic',
+      bodyMd: 'Negative marking test question',
+      optionA: 'A',
+      optionB: 'B',
+      optionC: 'C',
+      optionD: 'D',
+      correct: 'a',
+      marks: '1',
+      negative: '2'
+    }).returning();
 
     const [attempt] = await db.insert(schema.attempts).values({
       examId: negExam.id,

@@ -27,11 +27,11 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
   if (!exam) return false;
 
   // Pre-fetch all questions for this exam
-  const poolQuestions = await db.select().from(schema.questions)
-    .innerJoin(schema.examQuestions, eq(schema.questions.id, schema.examQuestions.questionId))
+  const poolQuestions = await db.select()
+    .from(schema.examQuestions)
     .where(eq(schema.examQuestions.examId, exam.id));
 
-  const questionMap = new Map(poolQuestions.map(p => [p.questions.id, p.questions]));
+  const questionMap = new Map(poolQuestions.map(p => [p.id, p]));
 
   // Thresholds (nullish-safe so 0 is respected for normalised 0-100% exams)
   const passTotal = exam.passTotal != null ? Number(exam.passTotal) : 40;
@@ -273,7 +273,9 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
   const ansMap = new Map(userAnswers.map(a => [a.questionId, a.chosen]));
 
   const qIds = qOrder.map(q => q.qid);
-  const questions = await db.select().from(schema.questions).where(inArray(schema.questions.id, qIds));
+  const questions = qIds.length > 0
+    ? await db.select().from(schema.examQuestions).where(inArray(schema.examQuestions.id, qIds))
+    : [];
   const qMap = new Map(questions.map(q => [q.id, q]));
 
   const wrongQuestions: StudentWrongQuestion[] = [];

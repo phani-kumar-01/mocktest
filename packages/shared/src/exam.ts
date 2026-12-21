@@ -18,14 +18,14 @@ export type GradeTier = z.infer<typeof GradeTierSchema>;
 
 export const CreateExamSchema = z.object({
   title: z.string().min(1, 'Title is required'),
-  subjectId: z.string().uuid('Valid subject ID required'),
+  subject: z.string().optional().nullable(),
   scheduledStart: z.string().datetime().optional().nullable(),
   autoStart: z.boolean().optional().default(false),
   durationMinutes: z.number().int().positive('Duration must be positive').default(60),
   joinPolicy: JoinPolicySchema.default('FIXED_END'),
   lateJoinCutoffMinutes: z.number().int().min(0).optional().nullable(),
   hardCloseAt: z.string().datetime().optional().nullable(),
-  questionsPerStudent: z.number().int().positive().default(50),
+  questionsPerStudent: z.number().int().min(0).default(0), // 0 = all questions in exam
   shuffleQuestions: z.boolean().default(true),
   shuffleOptions: z.boolean().default(true),
   negativeMarking: z.boolean().default(false),

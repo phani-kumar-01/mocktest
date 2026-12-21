@@ -35,11 +35,16 @@ export async function createSession(reply: FastifyReply, userType: 'student' | '
     revoked: false
   }).returning();
 
+  const rawSameSite = (process.env.COOKIE_SAME_SITE || 'lax').toLowerCase();
+  const sameSite: 'lax' | 'strict' | 'none' =
+    rawSameSite === 'none' || rawSameSite === 'strict' ? rawSameSite : 'lax';
+  const secure = process.env.NODE_ENV === 'production' || sameSite === 'none';
+
   const cookieOptions = {
     path: '/',
     httpOnly: true,
-    sameSite: 'lax' as const,
-    secure: process.env.NODE_ENV === 'production',
+    sameSite,
+    secure,
     maxAge: 12 * 60 * 60
   };
 

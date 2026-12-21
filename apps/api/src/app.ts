@@ -40,8 +40,13 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   // Plugins
+  const allowedOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean);
+
   await app.register(cors, {
-    origin: true,
+    origin: allowedOrigins.length > 0 ? allowedOrigins : true,
     credentials: true
   });
 
@@ -113,20 +118,21 @@ export async function buildApp(): Promise<FastifyInstance> {
     ignoreFilter: (p) => p.includes('.test.') || p.includes('.spec.') || p.endsWith('.d.ts')
   });
 
-  // Serve Frontend SPA in production if built
-  const candidateWebPaths = [
+  // Serve Admin Console SPA on Render in production if built
+  const candidateAdminPaths = [
+    process.env.ADMIN_DIST_PATH,
     process.env.WEB_DIST_PATH,
-    path.resolve(__dirname, '../../web/dist'),
-    path.resolve(process.cwd(), 'apps/web/dist'),
-    path.resolve(process.cwd(), '../web/dist')
+    path.resolve(__dirname, '../../admin/dist'),
+    path.resolve(process.cwd(), 'apps/admin/dist'),
+    path.resolve(process.cwd(), '../admin/dist')
   ].filter((p): p is string => Boolean(p && fs.existsSync(p)));
 
-  if (candidateWebPaths.length > 0) {
-    const webDist = candidateWebPaths[0];
-    app.log.info(`Serving static frontend build from: ${webDist}`);
+  if (candidateAdminPaths.length > 0) {
+    const adminDist = candidateAdminPaths[0];
+    app.log.info(`Serving Admin Console static build from: ${adminDist}`);
 
     await app.register(fastifyStatic, {
-      root: webDist,
+      root: adminDist,
       prefix: '/'
     });
 

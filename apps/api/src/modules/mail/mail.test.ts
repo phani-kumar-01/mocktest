@@ -44,10 +44,18 @@ describe('Mail & PDF Module (Agent I)', () => {
     }).returning();
     studentId = student.id;
 
-    // Create subject & questions
-    const [subject] = await db.insert(schema.subjects).values({ name: 'Web Dev' }).returning();
-    const [q] = await db.insert(schema.questions).values({
-      subjectId: subject.id,
+    // Create exam & per-exam question
+    const [exam] = await db.insert(schema.exams).values({
+      title: 'Web Dev Final',
+      subject: 'Web Dev',
+      status: 'ended',
+      durationMinutes: 60,
+      questionsPerStudent: 1
+    }).returning();
+    examId = exam.id;
+
+    const [q] = await db.insert(schema.examQuestions).values({
+      examId,
       topic: 'CSS',
       bodyMd: 'What does CSS stand for?',
       optionA: 'Cascading Style Sheets',
@@ -56,18 +64,6 @@ describe('Mail & PDF Module (Agent I)', () => {
       optionD: 'Color Style Sheets',
       correct: 'a'
     }).returning();
-
-    // Create exam & attempt
-    const [exam] = await db.insert(schema.exams).values({
-      title: 'Web Dev Final',
-      subjectId: subject.id,
-      status: 'ended',
-      durationMinutes: 60,
-      questionsPerStudent: 1
-    }).returning();
-    examId = exam.id;
-
-    await db.insert(schema.examQuestions).values({ examId, questionId: q.id });
 
     const [attempt] = await db.insert(schema.attempts).values({
       examId,

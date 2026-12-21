@@ -9,7 +9,6 @@ import { FastifyInstance } from 'fastify';
 describe('Admin Exams & Control Module (Agent C)', () => {
   let app: FastifyInstance;
   let adminSid: string;
-  let subjectId: string;
   let examId: string;
 
   beforeAll(async () => {
@@ -35,9 +34,6 @@ describe('Admin Exams & Control Module (Agent C)', () => {
     });
     adminSid = loginRes.cookies.find(c => c.name === 'sid')!.value;
 
-    // Create subject
-    const [subj] = await db.insert(schema.subjects).values({ name: 'Data Structures' }).returning();
-    subjectId = subj.id;
   });
 
   it('admin can create exam in draft status', async () => {
@@ -47,7 +43,7 @@ describe('Admin Exams & Control Module (Agent C)', () => {
       cookies: { sid: adminSid },
       payload: {
         title: 'Midterm DS Exam',
-        subjectId,
+        subject: 'Data Structures',
         durationMinutes: 45,
         questionsPerStudent: 10,
         joinPolicy: 'FIXED_END'

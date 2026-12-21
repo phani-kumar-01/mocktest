@@ -22,7 +22,18 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
 
   // 1. GET /api/admin/exams
   fastify.get('/admin/exams', async () => {
-    return await db.select().from(schema.exams).orderBy(desc(schema.exams.createdAt));
+    const examRows = await db.select().from(schema.exams).orderBy(desc(schema.exams.createdAt));
+    const counts = await db.select({
+      examId: schema.examQuestions.examId,
+      count: sql<number>`count(*)::int`
+    })
+      .from(schema.examQuestions)
+      .groupBy(schema.examQuestions.examId);
+    const countMap = new Map(counts.map(c => [c.examId, Number(c.count || 0)]));
+    return examRows.map(e => ({
+      ...e,
+      questionCount: countMap.get(e.id) || 0
+    }));
   });
 
   // 2. POST /api/admin/exams
@@ -31,7 +42,7 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
 
     const [exam] = await db.insert(schema.exams).values({
       title: body.title,
-      subjectId: body.subjectId,
+      subject: body.subject || null,
       status: body.scheduledStart && body.autoStart ? 'scheduled' : 'draft',
       scheduledStart: body.scheduledStart ? new Date(body.scheduledStart) : null,
       autoStart: body.autoStart,
@@ -68,12 +79,13 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       throw new AppError(404, 'NOT_FOUND', 'Exam not found');
     }
 
-    const pool = await db.select({ questionId: schema.examQuestions.questionId })
+    const pool = await db.select({ questionId: schema.examQuestions.id })
       .from(schema.examQuestions)
       .where(eq(schema.examQuestions.examId, id));
 
     return reply.send({
       ...exam,
+      questionCount: pool.length,
       poolCount: pool.length,
       questionIds: pool.map(p => p.questionId)
     });
@@ -96,6 +108,7 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     const [updated] = await db.update(schema.exams)
       .set({
         title: body.title,
+        subject: body.subject,
         scheduledStart: body.scheduledStart !== undefined ? (body.scheduledStart ? new Date(body.scheduledStart) : null) : undefined,
         autoStart: body.autoStart,
         durationMinutes: body.durationMinutes,
@@ -136,50 +149,7 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     return reply.status(204).send();
   });
 
-  // 6. PUT /api/admin/exams/:id/questions (Set Pool)
-  fastify.put('/admin/exams/:id/questions', async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const body = request.body as { questionIds?: string[]; subjectId?: string; topics?: string[] };
-
-    const [exam] = await db.select().from(schema.exams).where(eq(schema.exams.id, id)).limit(1);
-    if (!exam) throw new AppError(404, 'NOT_FOUND', 'Exam not found');
-    if (exam.status !== 'draft') {
-      throw new AppError(400, 'CANNOT_MODIFY_POOL', 'Cannot modify question pool after exam has started');
-    }
-
-    let targetIds: string[] = [];
-
-    if (body.questionIds && Array.isArray(body.questionIds)) {
-      targetIds = body.questionIds;
-    } else if (body.subjectId) {
-      const conditions = [eq(schema.questions.subjectId, body.subjectId), eq(schema.questions.active, true)];
-      if (body.topics && body.topics.length > 0) {
-        conditions.push(inArray(schema.questions.topic, body.topics));
-      }
-      const fetched = await db.select({ id: schema.questions.id })
-        .from(schema.questions)
-        .where(and(...conditions));
-      targetIds = fetched.map(q => q.id);
-    }
-
-    if (targetIds.length < exam.questionsPerStudent) {
-      throw new AppError(400, 'INSUFFICIENT_POOL', `Question pool size (${targetIds.length}) cannot be less than questions per student (${exam.questionsPerStudent})`);
-    }
-
-    // Replace pool atomically so a failed insert cannot leave the exam empty
-    await db.transaction(async (tx) => {
-      await tx.delete(schema.examQuestions).where(eq(schema.examQuestions.examId, id));
-      if (targetIds.length > 0) {
-        await tx.insert(schema.examQuestions).values(
-          targetIds.map(qid => ({ examId: id, questionId: qid }))
-        );
-      }
-    });
-
-    return reply.send({ success: true, poolCount: targetIds.length });
-  });
-
-  // 7. POST /api/admin/exams/:id/start
+  // 6. POST /api/admin/exams/:id/start
   fastify.post('/admin/exams/:id/start', async (request, reply) => {
     const { id } = request.params as { id: string };
     const [exam] = await db.select().from(schema.exams).where(eq(schema.exams.id, id)).limit(1);
@@ -249,7 +219,8 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
 
         const [created] = await tx.insert(schema.exams).values({
           title: newTitle,
-          subjectId: sourceExam.subjectId,
+          subject: sourceExam.subject,
+          sourceFilename: sourceExam.sourceFilename,
           status: 'live',
           startedAt: now,
           endedAt: null,
@@ -281,7 +252,26 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
         const pool = await tx.select().from(schema.examQuestions).where(eq(schema.examQuestions.examId, id));
         if (pool.length > 0) {
           await tx.insert(schema.examQuestions).values(
-            pool.map(p => ({ examId: created.id, questionId: p.questionId }))
+            pool.map(p => ({
+              examId: created.id,
+              topic: p.topic,
+              subtopic: p.subtopic,
+              groupId: p.groupId,
+              paragraph: p.paragraph,
+              concept: p.concept,
+              setName: p.setName,
+              bodyMd: p.bodyMd,
+              codeSnippet: p.codeSnippet,
+              codeLang: p.codeLang,
+              optionA: p.optionA,
+              optionB: p.optionB,
+              optionC: p.optionC,
+              optionD: p.optionD,
+              correct: p.correct,
+              marks: p.marks,
+              negative: p.negative,
+              explanationMd: p.explanationMd
+            }))
           );
         }
 
@@ -430,11 +420,10 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
 
     if (examAttemptIds.length > 0) {
       const poolMarks = await db.select({
-        questionId: schema.examQuestions.questionId,
-        marks: schema.questions.marks
+        questionId: schema.examQuestions.id,
+        marks: schema.examQuestions.marks
       })
         .from(schema.examQuestions)
-        .innerJoin(schema.questions, eq(schema.examQuestions.questionId, schema.questions.id))
         .where(eq(schema.examQuestions.examId, id));
       for (const pm of poolMarks) {
         questionMarksMap.set(pm.questionId, Number(pm.marks || 1));
@@ -443,14 +432,14 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       const liveRows = await db.select({
         attemptId: schema.answers.attemptId,
         answeredCount: sql<number>`count(case when ${schema.answers.chosen} is not null then 1 end)`,
-        liveCorrect: sql<number>`count(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) = lower(${schema.questions.correct}) then 1 end)`,
-        liveWrong: sql<number>`count(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) <> lower(${schema.questions.correct}) then 1 end)`,
-        liveScore: sql<number>`coalesce(sum(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) = lower(${schema.questions.correct}) then coalesce(${schema.questions.marks}, 1) when ${schema.answers.chosen} is not null and ${exam.negativeMarking} then -coalesce(${schema.questions.negative}, 0) else 0 end), 0)`,
+        liveCorrect: sql<number>`count(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) = lower(${schema.examQuestions.correct}) then 1 end)`,
+        liveWrong: sql<number>`count(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) <> lower(${schema.examQuestions.correct}) then 1 end)`,
+        liveScore: sql<number>`coalesce(sum(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) = lower(${schema.examQuestions.correct}) then coalesce(${schema.examQuestions.marks}, 1) when ${schema.answers.chosen} is not null and ${exam.negativeMarking} then -coalesce(${schema.examQuestions.negative}, 0) else 0 end), 0)`,
         lastSavedAt: sql<Date>`max(${schema.answers.savedAt})`
       })
         .from(schema.answers)
         .innerJoin(schema.attempts, eq(schema.answers.attemptId, schema.attempts.id))
-        .innerJoin(schema.questions, eq(schema.answers.questionId, schema.questions.id))
+        .innerJoin(schema.examQuestions, eq(schema.answers.questionId, schema.examQuestions.id))
         .where(eq(schema.attempts.examId, id))
         .groupBy(schema.answers.attemptId);
 
@@ -588,7 +577,7 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     const qIds = qOrder.map(q => q.qid);
 
     const questions = qIds.length > 0 
-      ? await db.select().from(schema.questions).where(inArray(schema.questions.id, qIds))
+      ? await db.select().from(schema.examQuestions).where(inArray(schema.examQuestions.id, qIds))
       : [];
     const qMap = new Map(questions.map(q => [q.id, q]));
 

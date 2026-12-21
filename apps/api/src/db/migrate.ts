@@ -31,25 +31,92 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_user_type_user_id_idx ON sessions (user_type, user_id);
 
-CREATE TABLE IF NOT EXISTS subjects (
+CREATE TABLE IF NOT EXISTS exams (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  name text UNIQUE NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS import_batches (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  subject_id uuid REFERENCES subjects(id),
-  filename text,
-  row_count int,
+  title text NOT NULL,
+  subject text,
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','scheduled','live','ended')),
+  scheduled_start timestamptz,
+  auto_start boolean DEFAULT false,
+  started_at timestamptz,
+  ended_at timestamptz,
+  duration_minutes int NOT NULL DEFAULT 60,
+  extra_minutes int NOT NULL DEFAULT 0,
+  join_policy text NOT NULL DEFAULT 'FIXED_END' CHECK (join_policy IN ('FIXED_END','FULL_DURATION')),
+  late_join_cutoff_minutes int,
+  hard_close_at timestamptz,
+  questions_per_student int NOT NULL DEFAULT 0,
+  shuffle_questions boolean DEFAULT true,
+  shuffle_options boolean DEFAULT true,
+  negative_marking boolean DEFAULT false,
+  batch_filter text,
+  assignment_marks numeric DEFAULT 0,
+  assignment_max numeric DEFAULT 0,
+  exam_max numeric DEFAULT 100,
+  pass_total numeric DEFAULT 40,
+  pass_assignment_min numeric DEFAULT 0,
+  pass_exam_min numeric DEFAULT 40,
+  strong_threshold numeric DEFAULT 70,
+  weak_threshold numeric DEFAULT 50,
+  grade_tiers jsonb DEFAULT '[{"min":90,"label":"Distinction"},{"min":75,"label":"First Class"},{"min":60,"label":"Merit"},{"min":40,"label":"Pass"}]',
+  results_published boolean DEFAULT false,
+  require_safe_browser boolean DEFAULT true,
+  source_filename text,
+  parent_exam_id uuid REFERENCES exams(id),
+  instance_number integer DEFAULT 1,
   created_by uuid REFERENCES admins(id),
   created_at timestamptz DEFAULT now()
 );
 
-CREATE TABLE IF NOT EXISTS questions (
+-- Transition legacy DBs: remove global questions / subjects / import_batches tables
+-- and move MCQ storage directly onto exam_questions (scoped per exam).
+DO $$
+BEGIN
+  -- Add new columns on exams if missing
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'exams' AND column_name = 'subject'
+  ) THEN
+    ALTER TABLE exams ADD COLUMN subject text;
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'exams' AND column_name = 'source_filename'
+  ) THEN
+    ALTER TABLE exams ADD COLUMN source_filename text;
+  END IF;
+
+  -- Drop legacy subject_id column on exams if it exists
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'exams' AND column_name = 'subject_id'
+  ) THEN
+    ALTER TABLE exams DROP COLUMN subject_id CASCADE;
+  END IF;
+
+  -- If legacy exam_questions (join table without body_md) exists, replace it
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = current_schema() AND table_name = 'exam_questions'
+  ) AND NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'exam_questions' AND column_name = 'body_md'
+  ) THEN
+    DROP TABLE IF EXISTS answers CASCADE;
+    DROP TABLE IF EXISTS exam_questions CASCADE;
+  END IF;
+
+  -- Drop legacy global tables
+  DROP TABLE IF EXISTS import_batches CASCADE;
+  DROP TABLE IF EXISTS questions CASCADE;
+  DROP TABLE IF EXISTS subjects CASCADE;
+END $$;
+
+CREATE TABLE IF NOT EXISTS exam_questions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  subject_id uuid NOT NULL REFERENCES subjects(id),
-  import_batch_id uuid REFERENCES import_batches(id),
-  topic text NOT NULL,
+  exam_id uuid NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  topic text NOT NULL DEFAULT 'General',
   subtopic text,
   group_id text,
   paragraph text,
@@ -66,54 +133,15 @@ CREATE TABLE IF NOT EXISTS questions (
   marks numeric DEFAULT 1,
   negative numeric DEFAULT 0,
   explanation_md text,
-  active boolean DEFAULT true,
   created_at timestamptz DEFAULT now()
 );
-CREATE INDEX IF NOT EXISTS questions_subject_topic_idx ON questions (subject_id, topic);
-CREATE INDEX IF NOT EXISTS questions_group_idx ON questions (group_id);
-
-CREATE TABLE IF NOT EXISTS exams (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  title text NOT NULL,
-  subject_id uuid NOT NULL REFERENCES subjects(id),
-  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','scheduled','live','ended')),
-  scheduled_start timestamptz,
-  auto_start boolean DEFAULT false,
-  started_at timestamptz,
-  ended_at timestamptz,
-  duration_minutes int NOT NULL DEFAULT 60,
-  extra_minutes int NOT NULL DEFAULT 0,
-  join_policy text NOT NULL DEFAULT 'FIXED_END' CHECK (join_policy IN ('FIXED_END','FULL_DURATION')),
-  late_join_cutoff_minutes int,
-  hard_close_at timestamptz,
-  questions_per_student int NOT NULL DEFAULT 50,
-  shuffle_questions boolean DEFAULT true,
-  shuffle_options boolean DEFAULT true,
-  negative_marking boolean DEFAULT false,
-  batch_filter text,
-  assignment_marks numeric DEFAULT 0,
-  assignment_max numeric DEFAULT 0,
-  exam_max numeric DEFAULT 100,
-  pass_total numeric DEFAULT 40,
-  pass_assignment_min numeric DEFAULT 0,
-  pass_exam_min numeric DEFAULT 40,
-  strong_threshold numeric DEFAULT 70,
-  weak_threshold numeric DEFAULT 50,
-  grade_tiers jsonb DEFAULT '[{"min":90,"label":"Distinction"},{"min":75,"label":"First Class"},{"min":60,"label":"Merit"},{"min":40,"label":"Pass"}]',
-  results_published boolean DEFAULT false,
-  created_by uuid REFERENCES admins(id),
-  created_at timestamptz DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS exam_questions (
-  exam_id uuid REFERENCES exams(id) ON DELETE CASCADE,
-  question_id uuid REFERENCES questions(id),
-  PRIMARY KEY (exam_id, question_id)
-);
+CREATE INDEX IF NOT EXISTS exam_questions_exam_id_idx ON exam_questions (exam_id);
+CREATE INDEX IF NOT EXISTS exam_questions_exam_topic_idx ON exam_questions (exam_id, topic);
+CREATE INDEX IF NOT EXISTS exam_questions_group_idx ON exam_questions (group_id);
 
 CREATE TABLE IF NOT EXISTS attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  exam_id uuid NOT NULL REFERENCES exams(id),
+  exam_id uuid NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
   student_id uuid NOT NULL REFERENCES students(id),
   status text NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress','submitted','auto_submitted')),
   started_at timestamptz NOT NULL DEFAULT now(),
@@ -122,13 +150,16 @@ CREATE TABLE IF NOT EXISTS attempts (
   seed bigint NOT NULL,
   question_order jsonb NOT NULL,
   tab_switches int DEFAULT 0,
+  security_violations int DEFAULT 0,
+  is_safe_browser boolean DEFAULT true,
+  client_meta jsonb,
   UNIQUE (exam_id, student_id)
 );
 CREATE INDEX IF NOT EXISTS attempts_exam_status_idx ON attempts (exam_id, status);
 
 CREATE TABLE IF NOT EXISTS answers (
   attempt_id uuid REFERENCES attempts(id) ON DELETE CASCADE,
-  question_id uuid REFERENCES questions(id),
+  question_id uuid REFERENCES exam_questions(id) ON DELETE CASCADE,
   chosen char(1) CHECK (chosen IN ('a','b','c','d')),
   saved_at timestamptz DEFAULT now(),
   PRIMARY KEY (attempt_id, question_id)
@@ -136,7 +167,7 @@ CREATE TABLE IF NOT EXISTS answers (
 
 CREATE TABLE IF NOT EXISTS results (
   attempt_id uuid PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
-  exam_id uuid NOT NULL REFERENCES exams(id),
+  exam_id uuid NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
   student_id uuid NOT NULL REFERENCES students(id),
   correct_count int, wrong_count int, unanswered_count int,
   raw_score numeric, max_raw numeric,
@@ -156,7 +187,7 @@ CREATE TABLE IF NOT EXISTS topic_scores (
 
 CREATE TABLE IF NOT EXISTS mail_queue (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  exam_id uuid NOT NULL REFERENCES exams(id),
+  exam_id uuid NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
   student_id uuid NOT NULL REFERENCES students(id),
   to_email text NOT NULL,
   subject text NOT NULL,
@@ -173,15 +204,11 @@ CREATE TABLE IF NOT EXISTS audit_log (
   actor text, action text, details jsonb, at timestamptz DEFAULT now()
 );
 
-ALTER TABLE questions ADD COLUMN IF NOT EXISTS group_id text;
-ALTER TABLE questions ADD COLUMN IF NOT EXISTS paragraph text;
-ALTER TABLE questions ADD COLUMN IF NOT EXISTS concept text;
-ALTER TABLE questions ADD COLUMN IF NOT EXISTS set_name text;
-CREATE INDEX IF NOT EXISTS questions_group_idx ON questions (group_id);
-
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS parent_exam_id uuid REFERENCES exams(id);
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS instance_number integer DEFAULT 1;
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS require_safe_browser boolean DEFAULT true;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS subject text;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS source_filename text;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS is_safe_browser boolean DEFAULT true;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS security_violations integer DEFAULT 0;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS client_meta jsonb;

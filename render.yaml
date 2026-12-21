@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: elite-mocktest-admin-api
+    runtime: node
+    plan: free
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @elite/shared build && pnpm --filter @elite/admin build && pnpm --filter @elite/api build
+    startCommand: pnpm --filter @elite/api start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: COOKIE_SAME_SITE
+        value: lax
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://your-student-app.vercel.app
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
