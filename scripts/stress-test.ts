@@ -3,6 +3,8 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 
 const BASE_URL = process.env.TEST_URL || 'http://localhost:3000';
+const adminUsername = process.env.ADMIN_USERNAME || 'elite';
+const adminPassword = process.env.ADMIN_PASSWORD || 'elite@123';
 const sql = postgres(process.env.DATABASE_URL!);
 
 interface RequestStat {
@@ -116,7 +118,7 @@ async function runStressTest() {
   let adminStop = false;
   const adminMonitorTask = (async () => {
     // Admin login
-    const adminLogin = await request('POST', '/api/auth/admin/login', { username: 'admin', password: 'admin123' }, undefined, '10.255.0.1');
+    const adminLogin = await request('POST', '/api/auth/admin/login', { username: adminUsername, password: adminPassword }, undefined, '10.255.0.1');
     const adminCookies = adminLogin.cookies;
     while (!adminStop) {
       if (adminCookies) {

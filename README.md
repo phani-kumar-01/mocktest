@@ -70,7 +70,7 @@ This launches:
 docker compose exec api pnpm seed
 ```
 Creates:
-- Admin account: `admin` / `admin123`
+- Admin account (fresh database only): `elite` / `elite@123` — override with `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Existing admin credentials are never reset by the seed scripts.
 - 300 Students: `CS21001` .. `CS21300` (Default password = roll number)
 - 200 Questions across 10 Python topics with code snippets
 - Ready-to-run mock exam

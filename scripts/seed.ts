@@ -7,18 +7,21 @@ async function seed() {
   console.log('Seeding Elite Mock Test database...');
   await migrate();
 
-  // 1. Admin
-  const adminUsername = 'admin';
-  const existingAdmin = await db.select().from(schema.admins).where(eq(schema.admins.username, adminUsername)).limit(1);
+  // 1. Admin — bootstrap a fresh database only; never reset existing credentials
+  const adminUsername = process.env.ADMIN_USERNAME || 'elite';
+  const adminPassword = process.env.ADMIN_PASSWORD || 'elite@123';
+  const existingAdmin = await db.select({ id: schema.admins.id }).from(schema.admins).limit(1);
 
   if (existingAdmin.length === 0) {
-    const passwordHash = bcrypt.hashSync('admin123', 8);
+    const passwordHash = bcrypt.hashSync(adminPassword, 10);
     await db.insert(schema.admins).values({
       username: adminUsername,
       name: 'System Administrator',
       passwordHash
     });
-    console.log('Created default admin: admin / admin123');
+    console.log(`Created default admin: ${adminUsername} / ${adminPassword}`);
+  } else {
+    console.log('Admin accounts already exist; leaving credentials unchanged.');
   }
 
   // 3. Subject: Python Programming
@@ -142,7 +145,7 @@ print(output)`;
 
   console.log('------------------------------------------------------------');
   console.log('SEED COMPLETE!');
-  console.log('Admin Login: admin / admin123');
+  console.log('Admin credentials are set only on a fresh database; existing admins are left unchanged.');
   console.log('------------------------------------------------------------');
 }
 

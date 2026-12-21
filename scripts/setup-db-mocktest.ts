@@ -40,16 +40,17 @@ async function setupDatabase() {
   await sql`TRUNCATE TABLE topic_scores, results, mail_queue, answers, attempts, exam_questions, exams, questions, import_batches, subjects, sessions, students CASCADE`;
   console.log('All questions, exams, attempts, and old student data cleared.');
 
-  // 3. Ensure admin account exists
+  // 3. Ensure an admin account exists (never reset credentials of an existing admin)
   console.log('Step 3: Ensuring admin account exists...');
-  const adminPassHash = await bcrypt.hash('admin123', 10);
-  const existingAdmin = await sql`SELECT id FROM admins WHERE username = 'admin' LIMIT 1`;
+  const adminUsername = process.env.ADMIN_USERNAME || 'elite';
+  const adminPassword = process.env.ADMIN_PASSWORD || 'elite@123';
+  const existingAdmin = await sql`SELECT id, username FROM admins LIMIT 1`;
   if (existingAdmin.length === 0) {
-    await sql`INSERT INTO admins (username, name, password_hash) VALUES ('admin', 'System Administrator', ${adminPassHash})`;
-    console.log('Created admin account: admin / admin123');
+    const adminPassHash = await bcrypt.hash(adminPassword, 10);
+    await sql`INSERT INTO admins (username, name, password_hash) VALUES (${adminUsername}, 'System Administrator', ${adminPassHash})`;
+    console.log(`Created admin account: ${adminUsername} / ${adminPassword}`);
   } else {
-    await sql`UPDATE admins SET password_hash = ${adminPassHash} WHERE username = 'admin'`;
-    console.log('Updated admin account password to admin123');
+    console.log(`Keeping existing admin account '${existingAdmin[0].username}' — credentials unchanged.`);
   }
 
   // 4. Read Students_Master_List.xlsx and import all 404 students
@@ -163,7 +164,7 @@ async function setupDatabase() {
   console.log(`- Students in DB:    ${studentCount.count} (Expected: 404)`);
   console.log(`- Questions in DB:   ${questionCount.count} (Expected: 0 - completely cleared)`);
   console.log(`- Exams in DB:       ${examCount.count} (Expected: 0 - completely cleared)`);
-  console.log(`- Admins in DB:      ${adminCount.count} (admin / admin123)`);
+  console.log(`- Admins in DB:      ${adminCount.count} (credentials unchanged for existing admins)`);
   console.log('- Batch Breakdown:');
   for (const b of batches) {
     console.log(`    * ${b.batch}: ${b.count} students`);
