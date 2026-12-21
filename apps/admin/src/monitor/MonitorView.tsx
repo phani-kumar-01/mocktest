@@ -86,14 +86,34 @@ export default function MonitorView() {
     }
   };
 
-  const filteredStudents = (monitorData?.students || []).filter((s: MonitorStudentRow) => {
-    if (statusFilter && s.status !== statusFilter) return false;
-    if (search) {
-      const q = search.toLowerCase();
-      return s.rollNo.toLowerCase().includes(q) || s.name.toLowerCase().includes(q);
-    }
-    return true;
-  });
+  const statusRank = (status: string) => {
+    if (status === 'in_progress') return 0;
+    if (status === 'submitted' || status === 'auto_submitted') return 1;
+    return 2; // not_joined
+  };
+
+  const filteredStudents = (monitorData?.students || [])
+    .filter((s: MonitorStudentRow) => {
+      if (statusFilter && s.status !== statusFilter) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        return s.rollNo.toLowerCase().includes(q) || s.name.toLowerCase().includes(q);
+      }
+      return true;
+    })
+    .sort((a: MonitorStudentRow, b: MonitorStudentRow) => {
+      const rankDiff = statusRank(a.status) - statusRank(b.status);
+      if (rankDiff !== 0) return rankDiff;
+
+      if (a.status !== 'not_joined') {
+        const aTime = a.lastSavedAt ? new Date(a.lastSavedAt).getTime() : 0;
+        const bTime = b.lastSavedAt ? new Date(b.lastSavedAt).getTime() : 0;
+        if (bTime !== aTime) return bTime - aTime;
+        if (b.answeredCount !== a.answeredCount) return b.answeredCount - a.answeredCount;
+      }
+
+      return a.rollNo.localeCompare(b.rollNo);
+    });
 
   return (
     <div className="space-y-6 text-[#2a2424]">
