@@ -3,7 +3,7 @@ version: '3.8'
 services:
   db:
     image: postgres:16-alpine
-    container_name: nptel_db
+    container_name: elite_db
     restart: always
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-exam}
@@ -34,13 +34,13 @@ services:
       replicas: 2
     environment:
       DATABASE_URL: postgres://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam}@db:5432/${POSTGRES_DB:-exam}
-      SESSION_SECRET: ${SESSION_SECRET:-nptel-mock-exam-super-secret-key-at-least-32-chars-long}
+      SESSION_SECRET: ${SESSION_SECRET:-elite-mock-test-super-secret-key-at-least-32-chars-long}
       PORT: 3000
       SMTP_HOST: ${SMTP_HOST:-mailpit}
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
-      MAIL_FROM: ${MAIL_FROM:-no-reply@nptel-mock.edu}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@elite-mock-test.edu}
       MAIL_RATE_PER_MINUTE: ${MAIL_RATE_PER_MINUTE:-30}
       RATE_LIMIT_LOGIN_PER_MIN: ${RATE_LIMIT_LOGIN_PER_MIN:-600}
     depends_on:
@@ -60,7 +60,7 @@ services:
       SMTP_PORT: ${SMTP_PORT:-1025}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
-      MAIL_FROM: ${MAIL_FROM:-no-reply@nptel-mock.edu}
+      MAIL_FROM: ${MAIL_FROM:-no-reply@elite-mock-test.edu}
       MAIL_RATE_PER_MINUTE: ${MAIL_RATE_PER_MINUTE:-30}
     depends_on:
       db:
@@ -78,7 +78,7 @@ services:
 
   mailpit:
     image: axllent/mailpit:latest
-    container_name: nptel_mailpit
+    container_name: elite_mailpit
     profiles: ["dev"]
     ports:
       - "1025:1025" # SMTP

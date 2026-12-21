@@ -6,7 +6,7 @@ import { db, schema } from '../../db/client.js';
 import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
 import { generateStudentReportPdf } from './pdf.js';
-import { MailStatusResponse } from '@nptel/shared';
+import { MailStatusResponse } from '@elite/shared';
 
 export function createMailerTransport() {
   if (process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD) {
@@ -49,7 +49,7 @@ export async function sendEmail(options: {
     try {
       const fromStr = process.env.MAIL_FROM || 'elite@sasi.ac.in';
       const match = fromStr.match(/(?:"?([^"]*)"?\s)?(?:<?(.+@[^>]+)>?)/);
-      const senderName = match ? (match[1] || 'NPTEL Mock Exam Portal') : 'NPTEL Mock Exam Portal';
+      const senderName = match ? (match[1] || 'Elite Mock Test') : 'Elite Mock Test';
       const senderEmail = match ? (match[2] || 'elite@sasi.ac.in') : 'elite@sasi.ac.in';
 
       const payload: any = {
@@ -176,7 +176,7 @@ export async function sendEmail(options: {
 
   // 5. Fallback to default localhost SMTP
   const transporter = createMailerTransport();
-  const from = process.env.MAIL_FROM || 'no-reply@nptel-mock.edu';
+  const from = process.env.MAIL_FROM || 'no-reply@elite-mock-test.edu';
   const info = await transporter.sendMail({
     from,
     to: options.to,
@@ -363,7 +363,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     try {
       const result = await sendEmail({
         to,
-        subject: 'Test Email - NPTEL Mock Exam Portal',
+        subject: 'Test Email - Elite Mock Test',
         text: 'This is a test email confirming that email sending is working properly.',
         html: '<p>This is a test email confirming that email sending is working properly.</p>'
       });
@@ -447,8 +447,24 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     }
 
     const subject = `Mock Result: ${exam.title} — ${student.rollNo}`;
+    const escapeHtml = (s: string) =>
+      s.replace(/&/g, '&amp;')
+       .replace(/</g, '&lt;')
+       .replace(/>/g, '&gt;')
+       .replace(/"/g, '&quot;')
+       .replace(/'/g, '&#39;');
 
-    await db.insert(schema.mailQueue)
+    // Atomically claim the row so we don't collide with the background mail worker
+    const [existingMail] = await db.select({ status: schema.mailQueue.status })
+      .from(schema.mailQueue)
+      .where(and(eq(schema.mailQueue.examId, id), eq(schema.mailQueue.studentId, student.id)))
+      .limit(1);
+
+    if (existingMail?.status === 'sending') {
+      throw new AppError(409, 'MAIL_ALREADY_SENDING', 'An email for this student is already being sent');
+    }
+
+    const [claimed] = await db.insert(schema.mailQueue)
       .values({
         examId: id,
         studentId: student.id,
@@ -463,8 +479,14 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
           status: 'sending',
           toEmail: student.email,
           subject
-        }
-      });
+        },
+        where: sql`${schema.mailQueue.status} <> 'sending'`
+      })
+      .returning({ id: schema.mailQueue.id });
+
+    if (!claimed) {
+      throw new AppError(409, 'MAIL_ALREADY_SENDING', 'An email for this student is already being sent');
+    }
 
     try {
       const pdfBuffer = await generateStudentReportPdf(id, student.id);
@@ -472,8 +494,8 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       const result = await sendEmail({
         to: student.email,
         subject,
-        text: `Dear ${student.name},\n\nPlease find attached your mock exam score and topic performance report.\n\nBest regards,\nNPTEL Mock Exam Team`,
-        html: `<p>Dear <b>${student.name}</b> (Roll No: <b>${student.rollNo}</b>),</p><p>Please find attached your mock exam score and topic performance report.</p><p>Best regards,<br><b>NPTEL Mock Exam Team</b></p>`,
+        text: `Dear ${student.name},\n\nPlease find attached your mock exam score and topic performance report.\n\nBest regards,\nElite Mock Test Team`,
+        html: `<p>Dear <b>${escapeHtml(student.name)}</b> (Roll No: <b>${escapeHtml(student.rollNo)}</b>),</p><p>Please find attached your mock exam score and topic performance report.</p><p>Best regards,<br><b>Elite Mock Test Team</b></p>`,
         attachments: [
           {
             filename: `Exam_Performance_Report_${student.rollNo}.pdf`,

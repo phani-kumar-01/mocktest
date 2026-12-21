@@ -21,7 +21,7 @@ interface JobModule {
 }
 
 export async function startWorker() {
-  console.log('Starting NPTEL Exam Portal Worker process...');
+  console.log('Starting Elite Mock Test Worker process...');
   const jobsDir = path.join(__dirname, 'jobs');
   
   if (!fs.existsSync(jobsDir)) {

@@ -9,7 +9,7 @@ import { CreateSubjectSchema,
   QuestionFilterSchema,
   ExcelQuestionRowSchema,
   ExcelQuestionRow
-} from '@nptel/shared';
+} from '@elite/shared';
 import { uploadObject, isStorageAvailable } from '../../lib/storage.js';
 
 // In-memory staging store with 30-minute TTL for dry-run preview before confirm
@@ -22,6 +22,15 @@ interface StagedImport {
   expiresAt: number;
 }
 const importStaging = new Map<string, StagedImport>();
+
+function pruneExpiredImports() {
+  const now = Date.now();
+  for (const [k, v] of importStaging.entries()) {
+    if (v.expiresAt <= now) {
+      importStaging.delete(k);
+    }
+  }
+}
 
 const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // All routes in questions module require 'admin' role
@@ -46,7 +55,7 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
   // 3. GET /api/admin/questions/template.xlsx
   fastify.get('/admin/questions/template.xlsx', async (request, reply) => {
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'NPTEL Mock Exam Portal';
+    workbook.creator = 'Elite Mock Test';
 
     // Sheet 1: Questions
     const sheet1 = workbook.addWorksheet('Questions', {
@@ -136,7 +145,7 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
     sheet2.addRow({ col: 'explanation', req: 'NO', desc: 'Explanation shown in student review PDF.' });
 
     reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    reply.header('Content-Disposition', 'attachment; filename="NPTEL_Questions_Template.xlsx"');
+    reply.header('Content-Disposition', 'attachment; filename="Elite_Questions_Template.xlsx"');
 
     const buffer = await workbook.xlsx.writeBuffer();
     return reply.send(buffer);
@@ -219,6 +228,7 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
       }
     });
 
+    pruneExpiredImports();
     const token = crypto.randomUUID();
     importStaging.set(token, {
       subjectId,
@@ -240,6 +250,7 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
 
   // 5. POST /api/admin/questions/import/confirm
   fastify.post('/admin/questions/import/confirm', async (request, reply) => {
+    pruneExpiredImports();
     const { token } = (request.body as any) || {};
     if (!token || !importStaging.has(token)) {
       throw new AppError(400, 'INVALID_TOKEN', 'Import token invalid or expired. Please upload file again.');
@@ -247,6 +258,9 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
 
     const staged = importStaging.get(token)!;
     importStaging.delete(token);
+    if (staged.expiresAt <= Date.now()) {
+      throw new AppError(400, 'INVALID_TOKEN', 'Import token expired. Please upload file again.');
+    }
 
     if (staged.validRows.length === 0) {
       throw new AppError(400, 'NO_VALID_ROWS', 'No valid rows to import');

@@ -85,7 +85,7 @@ async function request(
 
 async function runStressTest() {
   console.log('========================================================================');
-  console.log('🚀 NPTEL MOCK EXAM PORTAL — 500 CONCURRENT STUDENTS STRESS TEST');
+  console.log('🚀 ELITE MOCK TEST — 500 CONCURRENT STUDENTS STRESS TEST');
   console.log(`Target: ${BASE_URL} (Render Free Tier Simulation: 512MB RAM, Shared CPU)`);
   console.log('========================================================================\n');
 

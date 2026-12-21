@@ -1,4 +1,4 @@
-# NPTEL Mock Exam Portal — Exam-Day Runbook
+# Elite Mock Test — Exam-Day Runbook
 
 Operational guide for college LAN exam administrators and proctors.
 
@@ -20,7 +20,7 @@ Operational guide for college LAN exam administrators and proctors.
   - Select Join Policy:
     - `FIXED_END`: Everyone ends at the same time (best for lab synchrony).
     - `FULL_DURATION`: Late joiners get full 60 minutes from join time.
-  - Set Assignment Score (e.g. 20/25) for NPTEL scoring scaling.
+  - Optional: Set Assignment Score if using weighted assignment + exam scoring (default is normalised 0–100%).
 - [ ] **Verify SMTP Email**:
   - Go to `Admin -> Results` or trigger test email (`POST /api/admin/mail/test`).
 - [ ] **Run Rehearsal & Database Backup**:

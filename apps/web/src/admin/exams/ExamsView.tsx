@@ -1,4 +1,4 @@
-import { useState, ChangeEvent } from 'react';
+import { useState, useEffect, ChangeEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api.js';
@@ -26,7 +26,7 @@ export default function ExamsView() {
   const [questionsPerStudent, setQuestionsPerStudent] = useState(50);
   const [joinPolicy, setJoinPolicy] = useState<'FIXED_END' | 'FULL_DURATION'>('FIXED_END');
   const [lateJoinCutoff, setLateJoinCutoff] = useState<number | ''>('');
-  const [assignmentMarks, setAssignmentMarks] = useState(20);
+  const [assignmentMarks, setAssignmentMarks] = useState(0);
   const [batchFilter, setBatchFilter] = useState('');
   const [requireSafeBrowser, setRequireSafeBrowser] = useState(true);
 
@@ -39,12 +39,14 @@ export default function ExamsView() {
   // Fetch subjects
   const { data: subjects = [], refetch: refetchSubjects } = useQuery({
     queryKey: ['adminSubjects'],
-    queryFn: async () => {
-      const list = await api.get('/admin/subjects');
-      if (list.length > 0 && !subjectId) setSubjectId(list[0].id);
-      return list;
-    }
+    queryFn: () => api.get('/admin/subjects')
   });
+
+  useEffect(() => {
+    if (subjects.length > 0 && !subjectId) {
+      setSubjectId(subjects[0].id);
+    }
+  }, [subjects, subjectId]);
 
   const handleDownloadTemplate = async () => {
     try {
@@ -80,20 +82,31 @@ export default function ExamsView() {
     try {
       let targetSubjectId = subjectId;
 
-      // 1. Create subject if specified
+      // 1. Create subject if specified (reuse it on retry if already created)
       if (isCreatingNewSubject || (!targetSubjectId && newSubjectName)) {
         if (!newSubjectName.trim()) {
           throw new Error('Please enter a subject name');
         }
-        const createdSub = await api.post('/admin/subjects', { name: newSubjectName.trim() });
-        targetSubjectId = createdSub.id;
-        await refetchSubjects();
+        const existingSub = subjects.find((s: any) => s.name.toLowerCase() === newSubjectName.trim().toLowerCase());
+        if (existingSub) {
+          targetSubjectId = existingSub.id;
+        } else {
+          const createdSub = await api.post('/admin/subjects', { name: newSubjectName.trim() });
+          targetSubjectId = createdSub.id;
+          setSubjectId(createdSub.id);
+          setIsCreatingNewSubject(false);
+          await refetchSubjects();
+        }
       } else if (!targetSubjectId && subjects.length > 0) {
         targetSubjectId = subjects[0].id;
       }
 
       if (!targetSubjectId) {
         throw new Error('Please select or create a subject');
+      }
+
+      if (assignmentMarks < 0 || assignmentMarks > 25) {
+        throw new Error('Assignment marks must be between 0 and 25');
       }
 
       // 2. Upload and import questions Excel if provided
@@ -124,6 +137,11 @@ export default function ExamsView() {
         joinPolicy,
         lateJoinCutoffMinutes: lateJoinCutoff !== '' ? Number(lateJoinCutoff) : null,
         assignmentMarks,
+        assignmentMax: assignmentMarks > 0 ? 25 : 0,
+        examMax: assignmentMarks > 0 ? 75 : 100,
+        passAssignmentMin: 0,
+        passExamMin: assignmentMarks > 0 ? 30 : 40,
+        passTotal: 40,
         batchFilter: batchFilter || null,
         requireSafeBrowser
       });
@@ -318,7 +336,7 @@ export default function ExamsView() {
 
                 {/* Details Footer */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs text-neutral-600">
-                  <div>Assignment Marks: <span className="font-semibold text-black">{exam.assignmentMarks} / 25</span></div>
+                  <div>Scoring: <span className="font-semibold text-black">{Number(exam.assignmentMax) > 0 ? `${exam.assignmentMarks}/${exam.assignmentMax} Assign + ${exam.examMax} Exam` : `0–${exam.examMax || 100}% Normalised`}</span></div>
                   <div>Batch Filter: <span className="font-semibold text-black">{exam.batchFilter || 'All Students'}</span></div>
                   <div>Pass Threshold: <span className="font-semibold text-black">{exam.passTotal} Marks</span></div>
                   <div>Results: <span className="font-semibold text-black">{exam.resultsPublished ? 'Published' : 'Unpublished'}</span></div>
@@ -488,7 +506,7 @@ export default function ExamsView() {
                   required
                   value={title}
                   onChange={e => setTitle(e.target.value)}
-                  placeholder="e.g. NPTEL Python Midterm Mock Exam"
+                  placeholder="e.g. Elite Mock Test - Python Midterm"
                   className="w-full px-3 py-2 border border-black rounded text-sm text-black focus:outline-none focus:ring-1 focus:ring-black"
                 />
               </div>
@@ -595,12 +613,11 @@ export default function ExamsView() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold uppercase text-black mb-1">Assignment Score (out of 25) *</label>
+                <label className="block text-xs font-bold uppercase text-black mb-1">Optional Assignment Score (0 = pure 0–100%)</label>
                 <input
                   type="number"
                   min={0}
                   max={25}
-                  required
                   value={assignmentMarks}
                   onChange={e => setAssignmentMarks(Number(e.target.value))}
                   className="w-full px-3 py-2 border border-black rounded text-sm text-black"

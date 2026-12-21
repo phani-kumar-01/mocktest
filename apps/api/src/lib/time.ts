@@ -1,4 +1,4 @@
-import { JoinPolicy } from '@nptel/shared';
+import { JoinPolicy } from '@elite/shared';
 
 export interface ExamTimeConfig {
   status: string; // 'draft' | 'scheduled' | 'live' | 'ended'

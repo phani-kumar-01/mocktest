@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
-import { StudentHomeResponse } from '@nptel/shared';
+import { StudentHomeResponse } from '@elite/shared';
 
 interface HomeProps {
   user: { name: string; rollNo?: string };
@@ -46,9 +46,9 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
       <header className="bg-black text-white border-b border-black px-6 py-4 flex items-center justify-between">
         <div className="flex items-center space-x-3">
           <div className="w-8 h-8 rounded bg-white text-black flex items-center justify-center font-black text-sm border border-white">
-            N
+            E
           </div>
-          <span className="font-bold text-white text-lg uppercase tracking-tight">NPTEL Mock Portal</span>
+          <span className="font-bold text-white text-lg uppercase tracking-tight">Elite Mock Test</span>
         </div>
 
         <div className="flex items-center space-x-4">

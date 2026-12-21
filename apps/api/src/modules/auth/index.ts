@@ -8,23 +8,25 @@ import {
   StudentLoginSchema,
   AdminLoginSchema,
   ChangePasswordSchema
-} from '@nptel/shared';
+} from '@elite/shared';
 
 const authRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // Student Login
   fastify.post('/student/login', async (request, reply) => {
     const body = StudentLoginSchema.parse(request.body);
+    const rollNo = body.rollNo.trim();
+    const password = body.password.trim();
 
     const [student] = await db.select()
       .from(schema.students)
-      .where(eq(schema.students.rollNo, body.rollNo))
+      .where(eq(schema.students.rollNo, rollNo))
       .limit(1);
 
     if (!student || !student.active) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid roll number or password');
     }
 
-    const validPassword = await bcrypt.compare(body.password, student.passwordHash);
+    const validPassword = await bcrypt.compare(password, student.passwordHash);
     if (!validPassword) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid roll number or password');
     }
@@ -167,7 +169,8 @@ const authRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 
   // Change Password
   fastify.post('/change-password', async (request, reply) => {
-    const session = await getSessionFromRequest(request);
+    const roleParam = (request.query as any)?.role as 'student' | 'admin' | undefined;
+    const session = await getSessionFromRequest(request, roleParam);
     if (!session) {
       throw new AppError(401, 'UNAUTHORIZED', 'Authentication required');
     }

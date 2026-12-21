@@ -1,6 +1,6 @@
-# NPTEL Mock Exam Portal
+# Elite Mock Test
 
-A robust, full-stack mock examination portal designed to run NPTEL-style exams for **300 concurrent students** on a local college LAN server or cloud host with zero cost.
+A robust, full-stack normalised mock examination portal designed to run timed exams for **300 concurrent students** on a local college LAN server or cloud host with zero cost.
 
 ---
 
@@ -11,7 +11,7 @@ A robust, full-stack mock examination portal designed to run NPTEL-style exams f
   - Automatic transition from idle state to live exam via 5-second polling (no page reloads).
   - Seeded per-student question and option shuffling (server-authoritative).
   - Optimistic UI with offline `localStorage` retry queue for resilience against lab Wi-Fi drops.
-  - NPTEL-style layout: Markdown question text + code snippet on left, 4 option cards on right.
+  - Clean split-screen layout: Markdown question text + code snippet on left, 4 option cards on right.
   - Question palette (answered, unanswered, marked for review) and keyboard shortcuts (`←`/`→`, `1`–`4`).
   - Strict security: Correct answers and topics are completely stripped from all student responses.
 
@@ -22,9 +22,9 @@ A robust, full-stack mock examination portal designed to run NPTEL-style exams f
   - Student directory with bulk CSV/XLSX import and one-click password resets.
   - Join policies: `FIXED_END` (synchronized end) vs. `FULL_DURATION` (rolling 60 minutes).
 
-- **NPTEL Evaluation & Analytics**:
-  - Automated NPTEL composite scoring: `25% assignment + 75% scaled exam`.
-  - Pass/fail determination and NPTEL certification tiers (`Elite + Gold`, `Elite + Silver`, `Elite`, `Successfully Completed`).
+- **Normalised Evaluation & Analytics**:
+  - Standard normalised **0–100% exam scoring** by default, with optional configurable assignment weightage.
+  - Pass/fail determination and configurable grade tiers (`Distinction`, `First Class`, `Merit`, `Pass`).
   - Topic mastery analysis (Strong ≥ 70%, Average 50–69%, Weak < 50%) and student topic heatmaps.
   - Class weak topics bar chart identifying curriculum areas needing revision.
   - Excel results export with Results, Topic Matrix, and Class Weak Topics sheets.
@@ -50,8 +50,8 @@ A robust, full-stack mock examination portal designed to run NPTEL-style exams f
 
 ### 1. Clone & Configure
 ```bash
-git clone <repo-url> nptel-mock-portal
-cd nptel-mock-portal
+git clone <repo-url> elite-mock-test
+cd elite-mock-test
 cp .env.example .env
 ```
 

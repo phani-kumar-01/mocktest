@@ -1,5 +1,5 @@
 {
-  "name": "@nptel/web",
+  "name": "@elite/web",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@nptel/shared": "workspace:*",
+    "@elite/shared": "workspace:*",
     "@tanstack/react-query": "^5.50.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.399.0",

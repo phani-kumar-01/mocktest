@@ -27,6 +27,11 @@ export interface MonitorStudentRow {
   status: 'not_joined' | AttemptStatus;
   answeredCount: number;
   totalQuestions: number;
+  liveCorrect?: number;
+  liveWrong?: number;
+  liveScore?: number;
+  liveMaxMarks?: number;
+  livePct?: number;
   lastSavedAt?: string | null;
   tabSwitches: number;
   securityViolations?: number;

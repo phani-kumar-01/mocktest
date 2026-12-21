@@ -10,7 +10,7 @@ import ResultsView from './results/ResultsView.js';
 import MailDispatchView from './mail/MailDispatchView.js';
 import QuestionsView from './questions/QuestionsView.js';
 import StudentsView from './students/StudentsView.js';
-import { AuthMeResponse } from '@nptel/shared';
+import { AuthMeResponse } from '@elite/shared';
 
 export default function AdminApp() {
   const { data: auth, refetch, isLoading } = useQuery<AuthMeResponse>({

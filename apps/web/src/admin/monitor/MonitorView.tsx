@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api.js';
-import { MonitorResponse, MonitorStudentRow } from '@nptel/shared';
+import { MonitorResponse, MonitorStudentRow } from '@elite/shared';
 
 export default function MonitorView() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -18,15 +18,15 @@ export default function MonitorView() {
   // Fetch all exams for dropdown
   const { data: exams = [], refetch: refetchExams } = useQuery({
     queryKey: ['adminExamsListForMonitor'],
-    queryFn: async () => {
-      const list = await api.get('/admin/exams');
-      if (list.length > 0 && !examIdParam) {
-        const live = list.find((e: any) => e.status === 'live');
-        setSearchParams({ examId: live ? live.id : list[0].id });
-      }
-      return list;
-    }
+    queryFn: () => api.get('/admin/exams')
   });
+
+  useEffect(() => {
+    if (exams.length > 0 && !examIdParam) {
+      const live = exams.find((e: any) => e.status === 'live');
+      setSearchParams({ examId: live ? live.id : exams[0].id }, { replace: true });
+    }
+  }, [exams, examIdParam, setSearchParams]);
 
   const selectedExamId = examIdParam || (exams[0]?.id || '');
   const currentExam = exams.find((e: any) => e.id === selectedExamId);
@@ -192,6 +192,7 @@ export default function MonitorView() {
                 <th className="py-3 px-4">Student Name</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Answer Progress</th>
+                <th className="py-3 px-4">Live Score</th>
                 <th className="py-3 px-4 text-center">Safe Browser</th>
                 <th className="py-3 px-4 text-center">Tab Switches</th>
                 <th className="py-3 px-4">Deadline</th>
@@ -200,7 +201,7 @@ export default function MonitorView() {
             </thead>
             <tbody className="divide-y border-b border-black">
               {filteredStudents.length === 0 ? (
-                <tr><td colSpan={8} className="py-8 text-center text-neutral-500">No students matching criteria.</td></tr>
+                <tr><td colSpan={9} className="py-8 text-center text-neutral-500">No students matching criteria.</td></tr>
               ) : (
                 filteredStudents.map((s: MonitorStudentRow) => {
                   const pct = s.totalQuestions > 0 ? Math.round((s.answeredCount / s.totalQuestions) * 100) : 0;
@@ -211,7 +212,7 @@ export default function MonitorView() {
                   if (isInProgress) statusBadge = 'bg-black text-white border border-black font-bold';
                   if (isSubmitted) statusBadge = 'bg-neutral-100 text-black border border-black font-bold';
 
-                  const securityCount = (s.securityViolations || 0) + (s.tabSwitches || 0);
+                  const securityCount = s.securityViolations || 0;
 
                   return (
                     <tr key={s.studentId} className="hover:bg-neutral-50">
@@ -232,6 +233,21 @@ export default function MonitorView() {
                             <div className="bg-black h-1.5 rounded-full" style={{ width: `${pct}%` }}></div>
                           </div>
                         </div>
+                      </td>
+                      <td className="py-3 px-4">
+                        {s.status === 'not_joined' ? (
+                          <span className="text-xs text-neutral-400">—</span>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <div className="text-xs font-black text-black">
+                              {s.liveScore ?? 0} / {s.liveMaxMarks ?? s.totalQuestions} <span className="font-semibold text-neutral-600">({s.livePct ?? 0}%)</span>
+                            </div>
+                            <div className="text-[11px] font-mono text-neutral-600">
+                              <span className="text-emerald-700 font-bold">✓{s.liveCorrect ?? 0}</span>{' '}
+                              <span className="text-red-700 font-bold">✗{s.liveWrong ?? 0}</span>
+                            </div>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-center">
                         {s.status === 'not_joined' ? (
@@ -339,7 +355,7 @@ export default function MonitorView() {
                   <div>
                     <span className="text-[11px] font-bold uppercase text-neutral-500">Violations</span>
                     <p className="text-lg font-black text-red-600 mt-0.5">
-                      {(inspectData.attempt.securityViolations || 0) + (inspectData.attempt.tabSwitches || 0)}
+                      {inspectData.attempt.securityViolations || 0}
                     </p>
                   </div>
                 </div>

@@ -1,18 +1,18 @@
 {
-  "name": "nptel-mock-exam",
+  "name": "elite-mock-test",
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "pnpm --filter \"@nptel/*\" build",
+    "build": "pnpm --filter \"@elite/*\" build",
     "test": "vitest run",
-    "typecheck": "pnpm --filter \"@nptel/*\" typecheck",
-    "dev:api": "pnpm --filter @nptel/api dev",
-    "dev:worker": "pnpm --filter @nptel/api dev:worker",
-    "dev:web": "pnpm --filter @nptel/web dev",
-    "db:generate": "pnpm --filter @nptel/api db:generate",
-    "db:migrate": "pnpm --filter @nptel/api db:migrate",
-    "seed": "pnpm --filter @nptel/api seed",
-    "start": "pnpm --filter @nptel/api start"
+    "typecheck": "pnpm --filter \"@elite/*\" typecheck",
+    "dev:api": "pnpm --filter @elite/api dev",
+    "dev:worker": "pnpm --filter @elite/api dev:worker",
+    "dev:web": "pnpm --filter @elite/web dev",
+    "db:generate": "pnpm --filter @elite/api db:generate",
+    "db:migrate": "pnpm --filter @elite/api db:migrate",
+    "seed": "pnpm --filter @elite/api seed",
+    "start": "pnpm --filter @elite/api start"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

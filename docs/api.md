@@ -1,4 +1,4 @@
-# NPTEL Mock Exam Portal — API Contract
+# Elite Mock Test — API Contract
 
 Base path `/api`. JSON everywhere. Errors: `{ "error": { "code": "STRING", "message": "text" } }` with proper HTTP status. Auth via httpOnly cookie `sid`. Roles: `student`, `admin`.
 

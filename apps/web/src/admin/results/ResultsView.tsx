@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../lib/api.js';
@@ -19,7 +19,7 @@ export default function ResultsView() {
   const [activeTab, setActiveTab] = useState<'table' | 'heatmap' | 'charts' | 'mail'>('table');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [showScoringModal, setShowScoringModal] = useState(false);
-  const [assignmentMarksInput, setAssignmentMarksInput] = useState(20);
+  const [assignmentMarksInput, setAssignmentMarksInput] = useState(0);
   const [isPublishing, setIsPublishing] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
@@ -29,16 +29,23 @@ export default function ResultsView() {
   // Exams list for dropdown
   const { data: exams = [] } = useQuery({
     queryKey: ['adminExamsListForResults'],
-    queryFn: async () => {
-      const list = await api.get('/admin/exams');
-      if (list.length > 0 && !examIdParam) {
-        setSearchParams({ examId: list[0].id });
-      }
-      return list;
-    }
+    queryFn: () => api.get('/admin/exams')
   });
 
+  useEffect(() => {
+    if (exams.length > 0 && !examIdParam) {
+      setSearchParams({ examId: exams[0].id }, { replace: true });
+    }
+  }, [exams, examIdParam, setSearchParams]);
+
   const selectedExamId = examIdParam || (exams[0]?.id || '');
+  const selectedExam = exams.find((e: any) => e.id === selectedExamId);
+
+  useEffect(() => {
+    if (selectedExam) {
+      setAssignmentMarksInput(selectedExam.assignmentMarks != null ? Number(selectedExam.assignmentMarks) : 0);
+    }
+  }, [selectedExam?.id, selectedExam?.assignmentMarks]);
 
   // Results Query
   const { data: resultsData, refetch: refetchResults } = useQuery({
@@ -454,8 +461,8 @@ export default function ResultsView() {
 
             {/* Score Summary Box */}
             <div className="bg-neutral-50 p-4 rounded border border-black grid grid-cols-4 gap-2 text-center">
-              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Assignment</span><p className="text-base font-bold text-black">{studentAnalysis.assignmentMarks} / 25</p></div>
-              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Scaled Exam</span><p className="text-base font-bold text-black">{studentAnalysis.examScaled.toFixed(2)} / 75</p></div>
+              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Assignment</span><p className="text-base font-bold text-black">{studentAnalysis.assignmentMax > 0 ? `${studentAnalysis.assignmentMarks} / ${studentAnalysis.assignmentMax}` : 'N/A'}</p></div>
+              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Scaled Exam</span><p className="text-base font-bold text-black">{studentAnalysis.examScaled.toFixed(2)} / {studentAnalysis.examMax}</p></div>
               <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Total Score</span><p className="text-2xl font-black text-black">{studentAnalysis.total.toFixed(2)}</p></div>
               <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Grade & Status</span><p className="text-xs font-bold text-black uppercase mt-1">{studentAnalysis.passed ? '✓ PASSED' : '✕ FAILED'}</p><p className="text-[11px] text-neutral-600 font-semibold">{studentAnalysis.gradeLabel}</p></div>
             </div>
@@ -720,7 +727,7 @@ export default function ResultsView() {
                 onChange={e => setAssignmentMarksInput(Number(e.target.value))}
                 className="w-full px-3 py-2 border border-black rounded text-sm text-black"
               />
-              <p className="text-xs text-neutral-600 mt-1">Updates mock NPTEL assignment marks and immediately recomputes all grades.</p>
+              <p className="text-xs text-neutral-600 mt-1">Updates optional assignment marks and immediately recomputes all grades.</p>
             </div>
             <div className="flex justify-end space-x-2 pt-2 border-t border-black">
               <button type="button" onClick={() => setShowScoringModal(false)} className="px-3 py-1.5 text-sm text-black border border-neutral-300 rounded hover:bg-neutral-100">Cancel</button>

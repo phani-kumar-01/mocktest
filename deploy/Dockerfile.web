@@ -13,8 +13,8 @@ RUN pnpm approve-builds --all && pnpm install --frozen-lockfile
 COPY packages/shared ./packages/shared
 COPY apps/web ./apps/web
 
-RUN pnpm --filter @nptel/shared build
-RUN pnpm --filter @nptel/web build
+RUN pnpm --filter @elite/shared build
+RUN pnpm --filter @elite/web build
 
 FROM nginx:alpine AS runner
 COPY --from=builder /app/apps/web/dist /usr/share/nginx/html

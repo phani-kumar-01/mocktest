@@ -92,12 +92,18 @@ export async function generateStudentReportPdf(examId: string, studentId: string
     const cardH = 65;
     doc.lineWidth(1).rect(PAGE_LEFT, cardY, PAGE_WIDTH, cardH).fillAndStroke('#ffffff', '#000000');
 
-    const cardCols = [
-      { x: 55, w: 115, label: 'Assignment Score', value: `${analysis.assignmentMarks} / ${analysis.assignmentMax}` },
-      { x: 180, w: 125, label: 'Scaled Exam Score', value: `${analysis.examScaled.toFixed(2)} / ${analysis.examMax}` },
-      { x: 320, w: 110, label: 'Final Total', value: `${analysis.total.toFixed(2)} / 100` },
-      { x: 440, w: 105, label: 'Result', value: analysis.passed ? analysis.gradeLabel : 'Not Passed', small: true },
-    ];
+    const cardCols = analysis.assignmentMax > 0
+      ? [
+          { x: 55, w: 115, label: 'Assignment Score', value: `${analysis.assignmentMarks} / ${analysis.assignmentMax}` },
+          { x: 180, w: 125, label: 'Scaled Exam Score', value: `${analysis.examScaled.toFixed(2)} / ${analysis.examMax}` },
+          { x: 320, w: 110, label: 'Final Total', value: `${analysis.total.toFixed(2)} / 100` },
+          { x: 440, w: 105, label: 'Result', value: analysis.passed ? analysis.gradeLabel : 'Not Passed', small: true },
+        ]
+      : [
+          { x: 55, w: 140, label: 'Normalised Score', value: `${analysis.examScaled.toFixed(2)} / ${analysis.examMax}` },
+          { x: 220, w: 130, label: 'Final Percentage', value: `${analysis.total.toFixed(2)}%` },
+          { x: 380, w: 155, label: 'Result / Grade', value: analysis.passed ? analysis.gradeLabel : 'Not Passed', small: true },
+        ];
     for (const c of cardCols) {
       doc.fillColor('#000000').font('Helvetica-Bold').fontSize(10)
         .text(c.label, c.x, cardY + 12, { width: c.w, lineBreak: false });
@@ -255,7 +261,7 @@ export async function generateStudentReportPdf(examId: string, studentId: string
       const prevBottom = doc.page.margins.bottom;
       doc.page.margins.bottom = 0; // allow drawing in the bottom margin without auto page-break
       doc.font('Helvetica').fontSize(8).fillColor('#666666').text(
-        `This is an automated performance report from NPTEL Mock Exam Portal. Not an official NPTEL document.   Page ${i + 1} of ${range.count}`,
+        `This is an automated performance report from Elite Mock Test.   Page ${i + 1} of ${range.count}`,
         PAGE_LEFT, FOOTER_Y, { align: 'center', width: PAGE_WIDTH, lineBreak: false },
       );
       doc.page.margins.bottom = prevBottom;

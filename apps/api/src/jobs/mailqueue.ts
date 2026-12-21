@@ -1,4 +1,4 @@
-import { eq, and } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
 import { sendEmail } from '../modules/mail/index.js';
 import { generateStudentReportPdf } from '../modules/mail/pdf.js';
@@ -13,20 +13,35 @@ export const job: JobDefinition = {
   name: 'mailqueue',
   intervalMs: 5000,
   run: async () => {
-    // Process up to 5 pending emails per tick
-    const pendingItems = await db.select()
-      .from(schema.mailQueue)
-      .where(eq(schema.mailQueue.status, 'pending'))
-      .limit(5);
+    // Reclaim stuck 'sending' rows older than 5 minutes (e.g., after worker crash)
+    await db.update(schema.mailQueue)
+      .set({ status: 'pending' })
+      .where(sql`${schema.mailQueue.status} = 'sending' AND ${schema.mailQueue.createdAt} < now() - interval '5 minutes'`);
 
-    if (pendingItems.length === 0) return;
+    // Atomically claim up to 5 pending emails with FOR UPDATE SKIP LOCKED
+    const claimedItems = await db.transaction(async (tx) => {
+      const candidates = await tx.select()
+        .from(schema.mailQueue)
+        .where(eq(schema.mailQueue.status, 'pending'))
+        .limit(5)
+        .for('update', { skipLocked: true });
 
-    for (const item of pendingItems) {
-      // Mark sending
-      await db.update(schema.mailQueue)
-        .set({ status: 'sending' })
-        .where(eq(schema.mailQueue.id, item.id));
+      if (candidates.length === 0) return [];
 
+      const claimed = [];
+      for (const item of candidates) {
+        const [updated] = await tx.update(schema.mailQueue)
+          .set({ status: 'sending' })
+          .where(sql`${schema.mailQueue.id} = ${item.id} AND ${schema.mailQueue.status} = 'pending'`)
+          .returning();
+        if (updated) claimed.push(updated);
+      }
+      return claimed;
+    });
+
+    if (claimedItems.length === 0) return;
+
+    for (const item of claimedItems) {
       try {
         // Generate PDF
         const pdfBuffer = await generateStudentReportPdf(item.examId, item.studentId);
@@ -34,8 +49,8 @@ export const job: JobDefinition = {
         await sendEmail({
           to: item.toEmail,
           subject: item.subject,
-          text: `Dear Student,\n\nPlease find attached your mock exam score and topic performance report.\n\nBest regards,\nNPTEL Mock Exam Team`,
-          html: `<p>Dear Student,</p><p>Please find attached your mock exam score and topic performance report.</p><p>Best regards,<br>NPTEL Mock Exam Team</p>`,
+          text: `Dear Student,\n\nPlease find attached your mock exam score and topic performance report.\n\nBest regards,\nElite Mock Test Team`,
+          html: `<p>Dear Student,</p><p>Please find attached your mock exam score and topic performance report.</p><p>Best regards,<br>Elite Mock Test Team</p>`,
           attachments: [
             {
               filename: 'Exam_Performance_Report.pdf',

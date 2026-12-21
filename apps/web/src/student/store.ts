@@ -1,12 +1,35 @@
 import { create } from 'zustand';
 import { api } from '../lib/api.js';
-import { StudentQuestionItem } from '@nptel/shared';
+import { StudentQuestionItem } from '@elite/shared';
 
 export interface QueueItem {
   qid: string;
   chosen: string | null;
   ts: number;
 }
+
+const getQueueKey = (attemptId: string | null) =>
+  attemptId ? `elite_retry_queue_${attemptId}` : 'elite_retry_queue';
+
+const readQueue = (attemptId: string | null): QueueItem[] => {
+  try {
+    return JSON.parse(localStorage.getItem(getQueueKey(attemptId)) || '[]');
+  } catch {
+    return [];
+  }
+};
+
+const writeQueue = (attemptId: string | null, items: QueueItem[]) => {
+  if (!attemptId) return;
+  localStorage.setItem(getQueueKey(attemptId), JSON.stringify(items));
+};
+
+const clearQueue = (attemptId: string | null) => {
+  if (attemptId) {
+    localStorage.removeItem(getQueueKey(attemptId));
+  }
+  localStorage.removeItem('elite_retry_queue');
+};
 
 interface StudentExamStore {
   attemptId: string | null;
@@ -57,7 +80,7 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   remainingSeconds: 0,
   serverOffsetMs: 0,
   saveStatus: 'saved',
-  retryQueue: JSON.parse(localStorage.getItem('nptel_retry_queue') || '[]'),
+  retryQueue: [],
   securityViolations: 0,
   requireSafeBrowser: true,
 
@@ -67,8 +90,11 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
     const serverOffsetMs = serverTimeMs - clientTimeMs;
     const deadlineAt = new Date(data.deadlineAt);
 
-    // Merge unsent local queue with server answers (local newer wins)
-    const localQueue: QueueItem[] = JSON.parse(localStorage.getItem('nptel_retry_queue') || '[]');
+    // Clear legacy unscoped queue key so answers never leak across students
+    localStorage.removeItem('elite_retry_queue');
+
+    // Merge unsent local queue scoped to THIS attemptId with server answers (local newer wins)
+    const localQueue: QueueItem[] = readQueue(data.attemptId);
     const mergedAnswers = { ...data.answers };
     for (const item of localQueue) {
       mergedAnswers[item.qid] = item.chosen;
@@ -127,20 +153,20 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
     const queueItem: QueueItem = { qid, chosen: newChosen, ts: Date.now() };
     const updatedQueue = [...retryQueue.filter(q => q.qid !== qid), queueItem];
     set({ retryQueue: updatedQueue });
-    localStorage.setItem('nptel_retry_queue', JSON.stringify(updatedQueue));
+    writeQueue(attemptId, updatedQueue);
 
     if (!attemptId) return;
 
     try {
       const res = await api.put(`/student/attempts/${attemptId}/answers/${qid}`, { chosen: newChosen });
-      // Remove from queue on success
-      const remainingQueue = get().retryQueue.filter(q => q.qid !== qid);
+      // Only remove from queue if no newer selection for this question was queued meanwhile
+      const remainingQueue = get().retryQueue.filter(q => !(q.qid === qid && q.ts <= queueItem.ts));
       set({
         saveStatus: remainingQueue.length > 0 ? 'saving' : 'saved',
         retryQueue: remainingQueue,
         remainingSeconds: res.remainingSeconds != null ? res.remainingSeconds : get().remainingSeconds
       });
-      localStorage.setItem('nptel_retry_queue', JSON.stringify(remainingQueue));
+      writeQueue(attemptId, remainingQueue);
     } catch (err) {
       // Keep in queue, mark offline
       set({ saveStatus: 'offline' });
@@ -153,24 +179,27 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
 
     set({ saveStatus: 'saving' });
     const currentQueue = [...retryQueue];
-    const successfullyFlushed: string[] = [];
+    const flushedMap = new Map<string, number>();
 
     for (const item of currentQueue) {
       try {
         await api.put(`/student/attempts/${attemptId}/answers/${item.qid}`, { chosen: item.chosen });
-        successfullyFlushed.push(item.qid);
+        flushedMap.set(item.qid, item.ts);
       } catch (err) {
         set({ saveStatus: 'offline' });
         return;
       }
     }
 
-    const remaining = get().retryQueue.filter(q => !successfullyFlushed.includes(q.qid));
+    const remaining = get().retryQueue.filter(q => {
+      const flushedTs = flushedMap.get(q.qid);
+      return flushedTs === undefined || q.ts > flushedTs;
+    });
     set({
       retryQueue: remaining,
       saveStatus: remaining.length === 0 ? 'saved' : 'offline'
     });
-    localStorage.setItem('nptel_retry_queue', JSON.stringify(remaining));
+    writeQueue(attemptId, remaining);
   },
 
   tickTimer: () => {
@@ -193,9 +222,13 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       await flushQueue();
       await api.post(`/student/attempts/${attemptId}/submit`);
       set({ status: 'submitted' });
-      localStorage.removeItem('nptel_retry_queue');
+      clearQueue(attemptId);
     } catch (err) {
       console.error('Submit failed:', err);
+      // Allow retry if auto-submit failed transiently
+      if (get().status === 'submitting') {
+        set({ status: 'in_progress' });
+      }
     }
   },
 
@@ -214,7 +247,7 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   },
 
   resetExam: () => {
-    localStorage.removeItem('nptel_retry_queue');
+    clearQueue(get().attemptId);
     set({
       attemptId: null,
       status: 'idle',

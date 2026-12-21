@@ -171,4 +171,38 @@ describe('Auth Module (Agent A)', () => {
     expect(studentData.role).toBe('student');
     expect(studentData.user.rollNo).toBe('TEST_ROLL_1');
   });
+
+  it('trims leading/trailing whitespace on rollNo and password', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/student/login',
+      payload: {
+        rollNo: '  TEST_ROLL_1  ',
+        password: '  stud123  '
+      }
+    });
+
+    expect(res.statusCode).toBe(200);
+    const body = JSON.parse(res.body);
+    expect(body.user.rollNo).toBe('TEST_ROLL_1');
+  });
+
+  it('rejects inactive student login with 401', async () => {
+    const pass = await bcrypt.hash('INACTIVE_1', 8);
+    await db.delete(schema.students).where(eq(schema.students.rollNo, 'INACTIVE_1'));
+    await db.insert(schema.students).values({
+      rollNo: 'INACTIVE_1',
+      name: 'Inactive Student',
+      passwordHash: pass,
+      active: false
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/auth/student/login',
+      payload: { rollNo: 'INACTIVE_1', password: 'INACTIVE_1' }
+    });
+
+    expect(res.statusCode).toBe(401);
+  });
 });

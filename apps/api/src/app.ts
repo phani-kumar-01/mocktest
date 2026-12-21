@@ -46,7 +46,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   await app.register(cookie, {
-    secret: process.env.SESSION_SECRET || 'nptel-mock-exam-secret-key-at-least-32-chars-long'
+    secret: process.env.SESSION_SECRET || 'elite-mock-test-secret-key-at-least-32-chars-long'
   });
 
   await app.register(multipart, {
@@ -55,8 +55,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     }
   });
 
+  // High global limit supports 300+ lab students sharing a single college NAT/Wi-Fi IP
   await app.register(rateLimit, {
-    max: parseInt(process.env.RATE_LIMIT_LOGIN_PER_MIN || '600', 10),
+    max: parseInt(process.env.RATE_LIMIT_GLOBAL_PER_MIN || process.env.RATE_LIMIT_LOGIN_PER_MIN || '10000', 10),
     timeWindow: '1 minute',
     keyGenerator: (req) => (req.headers['x-forwarded-for'] as string)?.split(',')[0].trim() || req.ip
   });

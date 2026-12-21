@@ -4,7 +4,7 @@ import { migrate } from '../apps/api/src/db/migrate.js';
 import { eq } from 'drizzle-orm';
 
 async function seed() {
-  console.log('Seeding NPTEL Mock Exam Portal database...');
+  console.log('Seeding Elite Mock Test database...');
   await migrate();
 
   // 1. Admin
@@ -112,7 +112,7 @@ print(output)`;
 
   // 5. Ready-to-use Mock Exam
   console.log('Seeding ready exam...');
-  const examTitle = 'NPTEL Python Comprehensive Mock Exam';
+  const examTitle = 'Elite Mock Test - Python Comprehensive';
   let [exam] = await db.select().from(schema.exams).where(eq(schema.exams.title, examTitle)).limit(1);
 
   if (!exam) {
@@ -123,12 +123,12 @@ print(output)`;
       durationMinutes: 60,
       questionsPerStudent: 50,
       joinPolicy: 'FIXED_END',
-      assignmentMarks: '20',
-      assignmentMax: '25',
-      examMax: '75',
+      assignmentMarks: '0',
+      assignmentMax: '0',
+      examMax: '100',
       passTotal: '40',
-      passAssignmentMin: '10',
-      passExamMin: '30'
+      passAssignmentMin: '0',
+      passExamMin: '40'
     }).returning();
 
     // Assign all questions to pool

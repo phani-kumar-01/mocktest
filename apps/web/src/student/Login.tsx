@@ -17,7 +17,7 @@ export default function StudentLogin({ onSuccess }: LoginProps) {
     setLoading(true);
 
     try {
-      await api.post('/auth/student/login', { rollNo, password });
+      await api.post('/auth/student/login', { rollNo: rollNo.trim(), password: password.trim() });
       onSuccess();
     } catch (err: any) {
       if (err instanceof ApiError) {
@@ -34,7 +34,7 @@ export default function StudentLogin({ onSuccess }: LoginProps) {
     <div className="min-h-screen bg-neutral-100 flex flex-col justify-center items-center px-4 text-black">
       <div className="max-w-md w-full bg-white rounded border-2 border-black overflow-hidden shadow-none">
         <div className="bg-black py-6 px-8 text-center text-white">
-          <h1 className="text-2xl font-bold tracking-tight uppercase">NPTEL Mock Exam Portal</h1>
+          <h1 className="text-2xl font-bold tracking-tight uppercase">Elite Mock Test</h1>
           <p className="text-neutral-400 text-sm mt-1">Student Examination Login</p>
         </div>
 

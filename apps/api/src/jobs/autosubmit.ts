@@ -1,5 +1,6 @@
 import { eq, and, lt, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
+import { computeAttemptResults } from '../modules/results/index.js';
 
 export interface JobDefinition {
   name: string;
@@ -26,6 +27,13 @@ export const job: JobDefinition = {
 
     if (expiredAttempts.length > 0) {
       console.log(`[AutoSubmit] Automatically submitted ${expiredAttempts.length} expired attempt(s)`);
+      for (const a of expiredAttempts) {
+        try {
+          await computeAttemptResults(a.id);
+        } catch {
+          // Will be retried by results-compute worker
+        }
+      }
     }
   }
 };

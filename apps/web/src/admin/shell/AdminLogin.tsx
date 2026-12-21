@@ -35,7 +35,7 @@ export default function AdminLogin({ onSuccess }: LoginProps) {
       <div className="max-w-md w-full bg-white rounded border-2 border-black overflow-hidden shadow-none">
         <div className="bg-black py-6 px-8 text-center text-white">
           <h1 className="text-xl font-bold tracking-tight uppercase">Admin Console</h1>
-          <p className="text-neutral-400 text-xs mt-1">NPTEL Mock Examination System</p>
+          <p className="text-neutral-400 text-xs mt-1">Elite Mock Test Administration</p>
         </div>
 
         <form onSubmit={handleSubmit} className="p-8 space-y-5">

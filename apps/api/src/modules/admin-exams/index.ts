@@ -14,7 +14,7 @@ import {
   UpdateStudentSchema,
   MonitorResponse,
   MonitorStudentRow
-} from '@nptel/shared';
+} from '@elite/shared';
 import { computeExamResults, computeAttemptResults } from '../results/index.js';
 
 const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
@@ -166,13 +166,15 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       throw new AppError(400, 'INSUFFICIENT_POOL', `Question pool size (${targetIds.length}) cannot be less than questions per student (${exam.questionsPerStudent})`);
     }
 
-    // Replace pool
-    await db.delete(schema.examQuestions).where(eq(schema.examQuestions.examId, id));
-    if (targetIds.length > 0) {
-      await db.insert(schema.examQuestions).values(
-        targetIds.map(qid => ({ examId: id, questionId: qid }))
-      );
-    }
+    // Replace pool atomically so a failed insert cannot leave the exam empty
+    await db.transaction(async (tx) => {
+      await tx.delete(schema.examQuestions).where(eq(schema.examQuestions.examId, id));
+      if (targetIds.length > 0) {
+        await tx.insert(schema.examQuestions).values(
+          targetIds.map(qid => ({ examId: id, questionId: qid }))
+        );
+      }
+    });
 
     return reply.send({ success: true, poolCount: targetIds.length });
   });
@@ -215,79 +217,91 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     const now = new Date();
 
     if (body.mode === 'separate') {
-      // Separate Instance Mode:
-      // 1. If currently live, end it and auto-submit in-progress attempts
-      if (sourceExam.status === 'live') {
-        await db.update(schema.exams)
-          .set({ status: 'ended', endedAt: now })
-          .where(eq(schema.exams.id, id));
+      // Separate Instance Mode (atomic transaction with row lock to prevent run-number collisions)
+      const shouldComputePrevious = sourceExam.status === 'live';
 
-        await db.update(schema.attempts)
-          .set({ status: 'auto_submitted', submittedAt: now })
-          .where(and(eq(schema.attempts.examId, id), eq(schema.attempts.status, 'in_progress')));
+      const newInstance = await db.transaction(async (tx) => {
+        const rootParentId = sourceExam.parentExamId || sourceExam.id;
+        // Lock root exam row to serialize concurrent restarts
+        await tx.select({ id: schema.exams.id })
+          .from(schema.exams)
+          .where(eq(schema.exams.id, rootParentId))
+          .for('update');
 
+        if (shouldComputePrevious) {
+          await tx.update(schema.exams)
+            .set({ status: 'ended', endedAt: now })
+            .where(eq(schema.exams.id, id));
+
+          await tx.update(schema.attempts)
+            .set({ status: 'auto_submitted', submittedAt: now })
+            .where(and(eq(schema.attempts.examId, id), eq(schema.attempts.status, 'in_progress')));
+        }
+
+        const related = await tx.select({ instanceNumber: schema.exams.instanceNumber })
+          .from(schema.exams)
+          .where(sql`${schema.exams.id} = ${rootParentId} OR ${schema.exams.parentExamId} = ${rootParentId}`);
+
+        const maxInstance = related.reduce((max, r) => Math.max(max, r.instanceNumber || 1), 1);
+        const nextInstanceNumber = maxInstance + 1;
+        const baseTitle = sourceExam.title.replace(/\s*\(Run\s+\d+\)$/i, '');
+        const newTitle = body.title || `${baseTitle} (Run ${nextInstanceNumber})`;
+
+        const [created] = await tx.insert(schema.exams).values({
+          title: newTitle,
+          subjectId: sourceExam.subjectId,
+          status: 'live',
+          startedAt: now,
+          endedAt: null,
+          durationMinutes: sourceExam.durationMinutes,
+          extraMinutes: 0,
+          joinPolicy: sourceExam.joinPolicy,
+          lateJoinCutoffMinutes: sourceExam.lateJoinCutoffMinutes,
+          hardCloseAt: null,
+          questionsPerStudent: sourceExam.questionsPerStudent,
+          shuffleQuestions: sourceExam.shuffleQuestions,
+          shuffleOptions: sourceExam.shuffleOptions,
+          negativeMarking: sourceExam.negativeMarking,
+          batchFilter: sourceExam.batchFilter,
+          assignmentMarks: sourceExam.assignmentMarks,
+          assignmentMax: sourceExam.assignmentMax,
+          examMax: sourceExam.examMax,
+          passTotal: sourceExam.passTotal,
+          passAssignmentMin: sourceExam.passAssignmentMin,
+          passExamMin: sourceExam.passExamMin,
+          strongThreshold: sourceExam.strongThreshold,
+          weakThreshold: sourceExam.weakThreshold,
+          gradeTiers: sourceExam.gradeTiers || undefined,
+          requireSafeBrowser: sourceExam.requireSafeBrowser !== false,
+          parentExamId: rootParentId,
+          instanceNumber: nextInstanceNumber,
+          createdBy: request.sessionUser!.id
+        }).returning();
+
+        const pool = await tx.select().from(schema.examQuestions).where(eq(schema.examQuestions.examId, id));
+        if (pool.length > 0) {
+          await tx.insert(schema.examQuestions).values(
+            pool.map(p => ({ examId: created.id, questionId: p.questionId }))
+          );
+        }
+
+        await tx.insert(schema.auditLog).values({
+          actor: request.sessionUser!.username || request.sessionUser!.name,
+          action: 'EXAM_RESTART_SEPARATE',
+          details: {
+            previousExamId: id,
+            newInstanceId: created.id,
+            instanceNumber: nextInstanceNumber,
+            title: newTitle
+          }
+        });
+
+        return created;
+      });
+
+      if (shouldComputePrevious) {
         await computeExamResults(id);
       }
-
-      // 2. Determine root parent and next instance number
-      const rootParentId = sourceExam.parentExamId || sourceExam.id;
-      const related = await db.select().from(schema.exams)
-        .where(sql`${schema.exams.id} = ${rootParentId} OR ${schema.exams.parentExamId} = ${rootParentId}`);
-
-      const nextInstanceNumber = related.length + 1;
-      const baseTitle = sourceExam.title.replace(/\s*\(Run\s+\d+\)$/i, '');
-      const newTitle = body.title || `${baseTitle} (Run ${nextInstanceNumber})`;
-
-      // 3. Create clean separate instance with copied configurations
-      const [newInstance] = await db.insert(schema.exams).values({
-        title: newTitle,
-        subjectId: sourceExam.subjectId,
-        status: 'live',
-        startedAt: now,
-        endedAt: null,
-        durationMinutes: sourceExam.durationMinutes,
-        extraMinutes: 0,
-        joinPolicy: sourceExam.joinPolicy,
-        lateJoinCutoffMinutes: sourceExam.lateJoinCutoffMinutes,
-        hardCloseAt: null,
-        questionsPerStudent: sourceExam.questionsPerStudent,
-        shuffleQuestions: sourceExam.shuffleQuestions,
-        shuffleOptions: sourceExam.shuffleOptions,
-        negativeMarking: sourceExam.negativeMarking,
-        batchFilter: sourceExam.batchFilter,
-        assignmentMarks: sourceExam.assignmentMarks,
-        assignmentMax: sourceExam.assignmentMax,
-        examMax: sourceExam.examMax,
-        passTotal: sourceExam.passTotal,
-        passAssignmentMin: sourceExam.passAssignmentMin,
-        passExamMin: sourceExam.passExamMin,
-        strongThreshold: sourceExam.strongThreshold,
-        weakThreshold: sourceExam.weakThreshold,
-        gradeTiers: sourceExam.gradeTiers || undefined,
-        requireSafeBrowser: sourceExam.requireSafeBrowser !== false,
-        parentExamId: rootParentId,
-        instanceNumber: nextInstanceNumber,
-        createdBy: request.sessionUser!.id
-      }).returning();
-
-      // 4. Copy question pool to the new instance
-      const pool = await db.select().from(schema.examQuestions).where(eq(schema.examQuestions.examId, id));
-      if (pool.length > 0) {
-        await db.insert(schema.examQuestions).values(
-          pool.map(p => ({ examId: newInstance.id, questionId: p.questionId }))
-        );
-      }
-
-      await db.insert(schema.auditLog).values({
-        actor: request.sessionUser!.username || request.sessionUser!.name,
-        action: 'EXAM_RESTART_SEPARATE',
-        details: {
-          previousExamId: id,
-          newInstanceId: newInstance.id,
-          instanceNumber: nextInstanceNumber,
-          title: newTitle
-        }
-      });
 
       return reply.status(201).send(newInstance);
     } else {
@@ -363,23 +377,25 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       throw new AppError(400, 'EXAM_NOT_LIVE', 'Can only extend time on an active live exam');
     }
 
-    const newExtra = (exam.extraMinutes || 0) + body.minutes;
-    await db.update(schema.exams)
-      .set({ extraMinutes: newExtra })
-      .where(eq(schema.exams.id, id));
+    // Atomically shift deadline_at for all in-progress attempts in a single SQL statement
+    const newExtra = await db.transaction(async (tx) => {
+      const [updatedExam] = await tx.update(schema.exams)
+        .set({ extraMinutes: sql`coalesce(${schema.exams.extraMinutes}, 0) + ${body.minutes}` })
+        .where(and(eq(schema.exams.id, id), eq(schema.exams.status, 'live')))
+        .returning({ extraMinutes: schema.exams.extraMinutes });
 
-    // Shift deadline_at for all in-progress attempts by body.minutes
-    const deltaMs = body.minutes * 60 * 1000;
-    const inProgress = await db.select({ id: schema.attempts.id, deadlineAt: schema.attempts.deadlineAt })
-      .from(schema.attempts)
-      .where(and(eq(schema.attempts.examId, id), eq(schema.attempts.status, 'in_progress')));
+      if (!updatedExam) {
+        throw new AppError(400, 'EXAM_NOT_LIVE', 'Can only extend time on an active live exam');
+      }
 
-    for (const att of inProgress) {
-      const newDeadline = new Date(att.deadlineAt.getTime() + deltaMs);
-      await db.update(schema.attempts)
-        .set({ deadlineAt: newDeadline })
-        .where(eq(schema.attempts.id, att.id));
-    }
+      await tx.update(schema.attempts)
+        .set({
+          deadlineAt: sql`${schema.attempts.deadlineAt} + (${body.minutes} * interval '1 minute')`
+        })
+        .where(and(eq(schema.attempts.examId, id), eq(schema.attempts.status, 'in_progress')));
+
+      return updatedExam.extraMinutes;
+    });
 
     await db.insert(schema.auditLog).values({
       actor: request.sessionUser!.username || request.sessionUser!.name,
@@ -407,16 +423,47 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     const examAttempts = await db.select().from(schema.attempts).where(eq(schema.attempts.examId, id));
     const attemptMap = new Map(examAttempts.map(a => [a.studentId, a]));
 
-    // Answer counts per attempt
-    const answerCounts = await db.select({
-      attemptId: schema.answers.attemptId,
-      answeredCount: sql<number>`count(case when chosen is not null then 1 end)`,
-      lastSavedAt: sql<Date>`max(saved_at)`
-    })
-      .from(schema.answers)
-      .groupBy(schema.answers.attemptId);
+    // Answer counts and live score per attempt (single query scoped to this exam)
+    const examAttemptIds = examAttempts.map(a => a.id);
+    const answerMap = new Map<string, { answeredCount: number; liveCorrect: number; liveWrong: number; liveScore: number; lastSavedAt: Date | null }>();
+    const questionMarksMap = new Map<string, number>();
 
-    const answerMap = new Map(answerCounts.map(a => [a.attemptId, a]));
+    if (examAttemptIds.length > 0) {
+      const poolMarks = await db.select({
+        questionId: schema.examQuestions.questionId,
+        marks: schema.questions.marks
+      })
+        .from(schema.examQuestions)
+        .innerJoin(schema.questions, eq(schema.examQuestions.questionId, schema.questions.id))
+        .where(eq(schema.examQuestions.examId, id));
+      for (const pm of poolMarks) {
+        questionMarksMap.set(pm.questionId, Number(pm.marks || 1));
+      }
+
+      const liveRows = await db.select({
+        attemptId: schema.answers.attemptId,
+        answeredCount: sql<number>`count(case when ${schema.answers.chosen} is not null then 1 end)`,
+        liveCorrect: sql<number>`count(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) = lower(${schema.questions.correct}) then 1 end)`,
+        liveWrong: sql<number>`count(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) <> lower(${schema.questions.correct}) then 1 end)`,
+        liveScore: sql<number>`coalesce(sum(case when ${schema.answers.chosen} is not null and lower(${schema.answers.chosen}) = lower(${schema.questions.correct}) then coalesce(${schema.questions.marks}, 1) when ${schema.answers.chosen} is not null and ${exam.negativeMarking} then -coalesce(${schema.questions.negative}, 0) else 0 end), 0)`,
+        lastSavedAt: sql<Date>`max(${schema.answers.savedAt})`
+      })
+        .from(schema.answers)
+        .innerJoin(schema.attempts, eq(schema.answers.attemptId, schema.attempts.id))
+        .innerJoin(schema.questions, eq(schema.answers.questionId, schema.questions.id))
+        .where(eq(schema.attempts.examId, id))
+        .groupBy(schema.answers.attemptId);
+
+      for (const row of liveRows) {
+        answerMap.set(row.attemptId, {
+          answeredCount: Number(row.answeredCount || 0),
+          liveCorrect: Number(row.liveCorrect || 0),
+          liveWrong: Number(row.liveWrong || 0),
+          liveScore: Math.max(0, Number(row.liveScore || 0)),
+          lastSavedAt: row.lastSavedAt || null
+        });
+      }
+    }
 
     let notJoinedCount = 0;
     let inProgressCount = 0;
@@ -433,6 +480,10 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
           status: 'not_joined',
           answeredCount: 0,
           totalQuestions: exam.questionsPerStudent,
+          liveCorrect: 0,
+          liveWrong: 0,
+          liveScore: 0,
+          livePct: 0,
           tabSwitches: 0,
           securityViolations: 0,
           isSafeBrowser: true
@@ -446,14 +497,26 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       }
 
       const ansInfo = answerMap.get(attempt.id);
+      const qOrder = (attempt.questionOrder as { qid: string }[]) || [];
+      const totalQ = qOrder.length || exam.questionsPerStudent;
+      const liveMaxMarks = qOrder.reduce((sum, item) => sum + (questionMarksMap.get(item.qid) ?? 1), 0) || totalQ;
+      const liveCorrect = ansInfo?.liveCorrect || 0;
+      const liveWrong = ansInfo?.liveWrong || 0;
+      const liveScore = ansInfo?.liveScore || 0;
+      const livePct = liveMaxMarks > 0 ? Math.round((liveScore / liveMaxMarks) * 100) : 0;
 
       return {
         studentId: student.id,
         rollNo: student.rollNo,
         name: student.name,
         status: attempt.status as any,
-        answeredCount: Number(ansInfo?.answeredCount || 0),
-        totalQuestions: exam.questionsPerStudent,
+        answeredCount: ansInfo?.answeredCount || 0,
+        totalQuestions: totalQ,
+        liveCorrect,
+        liveWrong,
+        liveScore,
+        liveMaxMarks,
+        livePct,
         lastSavedAt: ansInfo?.lastSavedAt ? new Date(ansInfo.lastSavedAt).toISOString() : undefined,
         tabSwitches: attempt.tabSwitches || 0,
         securityViolations: attempt.securityViolations || 0,

@@ -12,7 +12,7 @@ import {
   StudentWrongQuestion,
   StudentDetailedQuestion,
   AttemptMetadata
-} from '@nptel/shared';
+} from '@elite/shared';
 
 /**
  * Shared service function to compute results for a SINGLE attempt and persist:
@@ -33,19 +33,19 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
 
   const questionMap = new Map(poolQuestions.map(p => [p.questions.id, p.questions]));
 
-  // Thresholds
-  const passTotal = Number(exam.passTotal || 40);
-  const passAssignmentMin = Number(exam.passAssignmentMin || 10);
-  const passExamMin = Number(exam.passExamMin || 30);
-  const strongThreshold = Number(exam.strongThreshold || 70);
-  const weakThreshold = Number(exam.weakThreshold || 50);
-  const assignmentMarks = Number(exam.assignmentMarks || 0);
-  const examMax = Number(exam.examMax || 75);
+  // Thresholds (nullish-safe so 0 is respected for normalised 0-100% exams)
+  const passTotal = exam.passTotal != null ? Number(exam.passTotal) : 40;
+  const passAssignmentMin = exam.passAssignmentMin != null ? Number(exam.passAssignmentMin) : 0;
+  const passExamMin = exam.passExamMin != null ? Number(exam.passExamMin) : 40;
+  const strongThreshold = exam.strongThreshold != null ? Number(exam.strongThreshold) : 70;
+  const weakThreshold = exam.weakThreshold != null ? Number(exam.weakThreshold) : 50;
+  const assignmentMarks = exam.assignmentMarks != null ? Number(exam.assignmentMarks) : 0;
+  const examMax = exam.examMax != null ? Number(exam.examMax) : 100;
   const gradeTiers = (exam.gradeTiers as any[]) || [
-    { min: 90, label: 'Elite + Gold' },
-    { min: 75, label: 'Elite + Silver' },
-    { min: 60, label: 'Elite' },
-    { min: 40, label: 'Successfully Completed' }
+    { min: 90, label: 'Distinction' },
+    { min: 75, label: 'First Class' },
+    { min: 60, label: 'Merit' },
+    { min: 40, label: 'Pass' }
   ];
 
   const qOrder = attempt.questionOrder as { qid: string; options: string[] }[];
@@ -106,44 +106,7 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
     }
   }
 
-  // Upsert Result in Database
-  await db.insert(schema.results)
-    .values({
-      attemptId: attempt.id,
-      examId: exam.id,
-      studentId: attempt.studentId,
-      correctCount,
-      wrongCount,
-      unansweredCount,
-      rawScore: String(rawScore),
-      maxRaw: String(maxRaw),
-      examScaled: String(examScaled),
-      assignmentMarks: String(assignmentMarks),
-      total: String(total),
-      passed,
-      gradeLabel,
-      computedAt: new Date()
-    })
-    .onConflictDoUpdate({
-      target: schema.results.attemptId,
-      set: {
-        correctCount,
-        wrongCount,
-        unansweredCount,
-        rawScore: String(rawScore),
-        maxRaw: String(maxRaw),
-        examScaled: String(examScaled),
-        assignmentMarks: String(assignmentMarks),
-        total: String(total),
-        passed,
-        gradeLabel,
-        computedAt: new Date()
-      }
-    });
-
-  // Replace topic scores in Database
-  await db.delete(schema.topicScores).where(eq(schema.topicScores.attemptId, attempt.id));
-
+  // Atomically upsert result and replace topic scores to avoid delete+insert races
   const topicInserts = Array.from(topicMap.values()).map(t => {
     const pct = t.total > 0 ? (t.correct / t.total) * 100 : 0;
     let level: 'strong' | 'average' | 'weak' = 'average';
@@ -161,20 +124,66 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
     };
   });
 
-  if (topicInserts.length > 0) {
-    await db.insert(schema.topicScores).values(topicInserts);
-  }
+  await db.transaction(async (tx) => {
+    await tx.select({ id: schema.attempts.id })
+      .from(schema.attempts)
+      .where(eq(schema.attempts.id, attempt.id))
+      .for('update');
+
+    await tx.insert(schema.results)
+      .values({
+        attemptId: attempt.id,
+        examId: exam.id,
+        studentId: attempt.studentId,
+        correctCount,
+        wrongCount,
+        unansweredCount,
+        rawScore: String(rawScore),
+        maxRaw: String(maxRaw),
+        examScaled: String(examScaled),
+        assignmentMarks: String(assignmentMarks),
+        total: String(total),
+        passed,
+        gradeLabel,
+        computedAt: new Date()
+      })
+      .onConflictDoUpdate({
+        target: schema.results.attemptId,
+        set: {
+          correctCount,
+          wrongCount,
+          unansweredCount,
+          rawScore: String(rawScore),
+          maxRaw: String(maxRaw),
+          examScaled: String(examScaled),
+          assignmentMarks: String(assignmentMarks),
+          total: String(total),
+          passed,
+          gradeLabel,
+          computedAt: new Date()
+        }
+      });
+
+    await tx.delete(schema.topicScores).where(eq(schema.topicScores.attemptId, attempt.id));
+
+    if (topicInserts.length > 0) {
+      await tx.insert(schema.topicScores).values(topicInserts);
+    }
+  });
 
   return true;
 }
 
 /**
- * Shared service function to compute results for all attempts in an exam
+ * Shared service function to compute results for all submitted attempts in an exam
  */
 export async function computeExamResults(examId: string): Promise<{ computedCount: number }> {
   const attempts = await db.select({ id: schema.attempts.id })
     .from(schema.attempts)
-    .where(eq(schema.attempts.examId, examId));
+    .where(and(
+      eq(schema.attempts.examId, examId),
+      inArray(schema.attempts.status, ['submitted', 'auto_submitted'])
+    ));
 
   if (attempts.length === 0) {
     return { computedCount: 0 };
@@ -349,10 +358,10 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
     unansweredCount,
     correctCount,
     wrongCount,
-    assignmentMarks: Number(result?.assignmentMarks || 0),
-    assignmentMax: Number(exam.assignmentMax || 25),
-    examScaled: Number(result?.examScaled || 0),
-    examMax: Number(exam.examMax || 75),
+    assignmentMarks: result?.assignmentMarks != null ? Number(result.assignmentMarks) : 0,
+    assignmentMax: exam.assignmentMax != null ? Number(exam.assignmentMax) : 0,
+    examScaled: result?.examScaled != null ? Number(result.examScaled) : 0,
+    examMax: exam.examMax != null ? Number(exam.examMax) : 100,
     total: Number(result?.total || 0),
     passed: Boolean(result?.passed),
     gradeLabel: result?.gradeLabel || 'Not Passed',
@@ -569,35 +578,66 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     return reply.send(analysis);
   });
 
-  // 5. GET /api/admin/exams/:id/export.xlsx
+  // 5. GET /api/admin/exams/:id/export.xlsx (Full Multi-Sheet Export)
   fastify.get('/admin/exams/:id/export.xlsx', async (request, reply) => {
     const { id } = request.params as { id: string };
     const [exam] = await db.select().from(schema.exams).where(eq(schema.exams.id, id)).limit(1);
     if (!exam) throw new AppError(404, 'NOT_FOUND', 'Exam not found');
 
+    // Compute only missing finalized results so exporting stays instant and skips in_progress attempts
+    const missingAttempts = await db.select({ id: schema.attempts.id })
+      .from(schema.attempts)
+      .leftJoin(schema.results, eq(schema.attempts.id, schema.results.attemptId))
+      .where(and(
+        eq(schema.attempts.examId, id),
+        inArray(schema.attempts.status, ['submitted', 'auto_submitted']),
+        sql`${schema.results.attemptId} is null`
+      ));
+    for (const a of missingAttempts) {
+      await computeAttemptResults(a.id);
+    }
+
+    // Neutralize Excel/CSV formula injection (CWE-1236)
+    const safeCell = (val: unknown): string => {
+      const s = String(val ?? '');
+      return /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    };
+
+    const assignmentMax = exam.assignmentMax != null ? Number(exam.assignmentMax) : 0;
+    const examMax = exam.examMax != null ? Number(exam.examMax) : 100;
+    const strongThreshold = exam.strongThreshold != null ? Number(exam.strongThreshold) : 70;
+    const weakThreshold = exam.weakThreshold != null ? Number(exam.weakThreshold) : 50;
+
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'NPTEL Mock Exam Portal';
+    workbook.creator = 'Elite Mock Test';
+    workbook.created = new Date();
 
     // Sheet 1: Results with Good At & Left to Learn
     const resSheet = workbook.addWorksheet('Results');
-    resSheet.columns = [
+    const resColumns: any[] = [
       { header: 'Roll No', key: 'rollNo', width: 15 },
       { header: 'Student Name', key: 'name', width: 25 },
       { header: 'Correct', key: 'correct', width: 10 },
       { header: 'Wrong', key: 'wrong', width: 10 },
       { header: 'Unanswered', key: 'unanswered', width: 12 },
       { header: 'Raw Score', key: 'raw', width: 12 },
-      { header: 'Exam Scaled (75)', key: 'examScaled', width: 15 },
-      { header: 'Assignment (25)', key: 'assignment', width: 15 },
-      { header: 'Total (100)', key: 'total', width: 15 },
+      { header: `Normalised Score (${examMax})`, key: 'examScaled', width: 22 }
+    ];
+    if (assignmentMax > 0) {
+      resColumns.push({ header: `Assignment (${assignmentMax})`, key: 'assignment', width: 18 });
+    }
+    resColumns.push(
+      { header: 'Total (100)', key: 'total', width: 14 },
       { header: 'Status', key: 'status', width: 12 },
-      { header: 'Grade Tier', key: 'grade', width: 25 },
+      { header: 'Grade', key: 'grade', width: 20 },
       { header: 'Topics Good At', key: 'goodAt', width: 35 },
       { header: 'Topics Left to Learn', key: 'leftToLearn', width: 35 }
-    ];
+    );
+    resSheet.columns = resColumns;
     resSheet.getRow(1).font = { bold: true };
 
     const resultsRows = await db.select({
+      attemptId: schema.results.attemptId,
       studentId: schema.students.id,
       rollNo: schema.students.rollNo,
       name: schema.students.name,
@@ -618,16 +658,23 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 
     const allTopicScores = await db.select({
       studentId: schema.attempts.studentId,
+      rollNo: schema.students.rollNo,
+      name: schema.students.name,
       topic: schema.topicScores.topic,
+      subtopic: schema.topicScores.subtopic,
+      correct: schema.topicScores.correct,
+      total: schema.topicScores.total,
       pct: schema.topicScores.pct,
       level: schema.topicScores.level
     })
       .from(schema.topicScores)
       .innerJoin(schema.attempts, eq(schema.topicScores.attemptId, schema.attempts.id))
+      .innerJoin(schema.students, eq(schema.attempts.studentId, schema.students.id))
       .where(eq(schema.attempts.examId, id));
 
     const topicSummaryMap = new Map<string, { good: string[]; left: string[]; all: Record<string, number> }>();
     const allTopicsSet = new Set<string>();
+    const classTopicStats = new Map<string, { attempts: number; correct: number; total: number }>();
 
     for (const ts of allTopicScores) {
       allTopicsSet.add(ts.topic);
@@ -642,29 +689,40 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       } else if (ts.level === 'weak' || ts.level === 'average') {
         entry.left.push(`${ts.topic} (${pctVal.toFixed(0)}%)`);
       }
+
+      if (!classTopicStats.has(ts.topic)) {
+        classTopicStats.set(ts.topic, { attempts: 0, correct: 0, total: 0 });
+      }
+      const ct = classTopicStats.get(ts.topic)!;
+      ct.attempts += 1;
+      ct.correct += Number(ts.correct || 0);
+      ct.total += Number(ts.total || 0);
     }
 
     for (const r of resultsRows) {
       const tInfo = topicSummaryMap.get(r.studentId);
-      resSheet.addRow({
-        rollNo: r.rollNo,
-        name: r.name,
+      const rowObj: Record<string, any> = {
+        rollNo: safeCell(r.rollNo),
+        name: safeCell(r.name),
         correct: r.correct,
         wrong: r.wrong,
         unanswered: r.unanswered,
-        raw: Number(r.raw).toFixed(2),
-        examScaled: Number(r.examScaled).toFixed(2),
-        assignment: Number(r.assignment).toFixed(2),
-        total: Number(r.total).toFixed(2),
+        raw: Number(r.raw || 0).toFixed(2),
+        examScaled: Number(r.examScaled || 0).toFixed(2),
+        total: Number(r.total || 0).toFixed(2),
         status: r.passed ? 'PASSED' : 'FAILED',
-        grade: r.grade,
-        goodAt: tInfo?.good?.join(', ') || 'None',
-        leftToLearn: tInfo?.left?.join(', ') || 'None'
-      });
+        grade: safeCell(r.grade),
+        goodAt: safeCell(tInfo?.good?.join(', ') || 'None'),
+        leftToLearn: safeCell(tInfo?.left?.join(', ') || 'None')
+      };
+      if (assignmentMax > 0) {
+        rowObj.assignment = Number(r.assignment || 0).toFixed(2);
+      }
+      resSheet.addRow(rowObj);
     }
 
-    // Sheet 2: Topic Analytics Matrix
-    const matrixSheet = workbook.addWorksheet('Topic Analytics');
+    // Sheet 2: Topic Matrix (Student x Topic %)
+    const matrixSheet = workbook.addWorksheet('Topic Matrix');
     const sortedTopics = Array.from(allTopicsSet).sort();
     matrixSheet.columns = [
       { header: 'Roll No', key: 'rollNo', width: 15 },
@@ -676,8 +734,8 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     for (const r of resultsRows) {
       const tInfo = topicSummaryMap.get(r.studentId);
       const rowData: Record<string, any> = {
-        rollNo: r.rollNo,
-        name: r.name
+        rollNo: safeCell(r.rollNo),
+        name: safeCell(r.name)
       };
       for (const t of sortedTopics) {
         rowData[t] = tInfo?.all[t] !== undefined ? `${tInfo.all[t].toFixed(0)}%` : '—';
@@ -685,8 +743,115 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       matrixSheet.addRow(rowData);
     }
 
+    // Sheet 3: Class Weak Topics (sorted weakest first)
+    const weakSheet = workbook.addWorksheet('Class Weak Topics');
+    weakSheet.columns = [
+      { header: 'Topic', key: 'topic', width: 30 },
+      { header: 'Student Rows', key: 'attempts', width: 15 },
+      { header: 'Total Correct', key: 'correct', width: 15 },
+      { header: 'Total Questions', key: 'total', width: 16 },
+      { header: 'Class Avg (%)', key: 'avgPct', width: 15 },
+      { header: 'Level', key: 'level', width: 14 }
+    ];
+    weakSheet.getRow(1).font = { bold: true };
+
+    const classWeakRows = Array.from(classTopicStats.entries())
+      .map(([topic, stat]) => {
+        const avgPct = stat.total > 0 ? (stat.correct / stat.total) * 100 : 0;
+        const level = avgPct >= strongThreshold ? 'STRONG' : avgPct >= weakThreshold ? 'AVERAGE' : 'WEAK';
+        return { topic, attempts: stat.attempts, correct: stat.correct, total: stat.total, avgPct: Number(avgPct.toFixed(1)), level };
+      })
+      .sort((a, b) => a.avgPct - b.avgPct);
+
+    for (const row of classWeakRows) {
+      weakSheet.addRow({ ...row, topic: safeCell(row.topic) });
+    }
+
+    // Sheet 4: Student Topic Details (long format for filtering/pivot tables)
+    const detailSheet = workbook.addWorksheet('Student Topic Details');
+    detailSheet.columns = [
+      { header: 'Roll No', key: 'rollNo', width: 15 },
+      { header: 'Student Name', key: 'name', width: 25 },
+      { header: 'Topic', key: 'topic', width: 28 },
+      { header: 'Subtopic', key: 'subtopic', width: 22 },
+      { header: 'Correct', key: 'correct', width: 10 },
+      { header: 'Total', key: 'total', width: 10 },
+      { header: 'Percentage (%)', key: 'pct', width: 15 },
+      { header: 'Level', key: 'level', width: 14 }
+    ];
+    detailSheet.getRow(1).font = { bold: true };
+
+    const sortedDetails = [...allTopicScores].sort((a, b) => a.rollNo.localeCompare(b.rollNo) || a.topic.localeCompare(b.topic));
+    for (const ts of sortedDetails) {
+      detailSheet.addRow({
+        rollNo: safeCell(ts.rollNo),
+        name: safeCell(ts.name),
+        topic: safeCell(ts.topic),
+        subtopic: safeCell(ts.subtopic || '—'),
+        correct: ts.correct,
+        total: ts.total,
+        pct: Number(ts.pct || 0).toFixed(1),
+        level: String(ts.level || '').toUpperCase()
+      });
+    }
+
+    // Sheet 5: Attempts Summary (audit, timing, violations)
+    const attemptsSheet = workbook.addWorksheet('Attempts Summary');
+    attemptsSheet.columns = [
+      { header: 'Roll No', key: 'rollNo', width: 15 },
+      { header: 'Student Name', key: 'name', width: 25 },
+      { header: 'Attempt Status', key: 'status', width: 16 },
+      { header: 'Started At', key: 'startedAt', width: 22 },
+      { header: 'Submitted At', key: 'submittedAt', width: 22 },
+      { header: 'Tab Switches', key: 'tabSwitches', width: 14 },
+      { header: 'Security Violations', key: 'securityViolations', width: 18 },
+      { header: 'Correct', key: 'correct', width: 10 },
+      { header: 'Wrong', key: 'wrong', width: 10 },
+      { header: 'Unanswered', key: 'unanswered', width: 12 },
+      { header: 'Raw Score', key: 'raw', width: 12 },
+      { header: 'Total (100)', key: 'total', width: 14 }
+    ];
+    attemptsSheet.getRow(1).font = { bold: true };
+
+    const attemptRows = await db.select({
+      rollNo: schema.students.rollNo,
+      name: schema.students.name,
+      status: schema.attempts.status,
+      startedAt: schema.attempts.startedAt,
+      submittedAt: schema.attempts.submittedAt,
+      tabSwitches: schema.attempts.tabSwitches,
+      securityViolations: schema.attempts.securityViolations,
+      correct: schema.results.correctCount,
+      wrong: schema.results.wrongCount,
+      unanswered: schema.results.unansweredCount,
+      raw: schema.results.rawScore,
+      total: schema.results.total
+    })
+      .from(schema.attempts)
+      .innerJoin(schema.students, eq(schema.attempts.studentId, schema.students.id))
+      .leftJoin(schema.results, eq(schema.attempts.id, schema.results.attemptId))
+      .where(eq(schema.attempts.examId, id))
+      .orderBy(schema.students.rollNo);
+
+    for (const a of attemptRows) {
+      attemptsSheet.addRow({
+        rollNo: safeCell(a.rollNo),
+        name: safeCell(a.name),
+        status: a.status,
+        startedAt: a.startedAt ? new Date(a.startedAt).toLocaleString() : '—',
+        submittedAt: a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '—',
+        tabSwitches: a.tabSwitches ?? 0,
+        securityViolations: a.securityViolations ?? 0,
+        correct: a.correct ?? 0,
+        wrong: a.wrong ?? 0,
+        unanswered: a.unanswered ?? 0,
+        raw: a.raw != null ? Number(a.raw).toFixed(2) : '—',
+        total: a.total != null ? Number(a.total).toFixed(2) : '—'
+      });
+    }
+
     reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    reply.header('Content-Disposition', `attachment; filename="Results_${exam.title.replace(/\s+/g, '_')}.xlsx"`);
+    reply.header('Content-Disposition', `attachment; filename="Elite_Results_${exam.title.replace(/\s+/g, '_')}.xlsx"`);
 
     const buffer = await workbook.xlsx.writeBuffer();
     return reply.send(buffer);
@@ -697,15 +862,30 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     const { id } = request.params as { id: string };
     const body = UpdateScoringSchema.parse(request.body);
 
+    const updateSet: Record<string, any> = {
+      passTotal: body.passTotal != null ? String(body.passTotal) : undefined,
+      passAssignmentMin: body.passAssignmentMin != null ? String(body.passAssignmentMin) : undefined,
+      passExamMin: body.passExamMin != null ? String(body.passExamMin) : undefined,
+      strongThreshold: body.strongThreshold != null ? String(body.strongThreshold) : undefined,
+      weakThreshold: body.weakThreshold != null ? String(body.weakThreshold) : undefined
+    };
+
+    if (body.assignmentMarks != null) {
+      updateSet.assignmentMarks = String(body.assignmentMarks);
+      if (body.assignmentMarks > 0) {
+        updateSet.assignmentMax = '25';
+        updateSet.examMax = '75';
+        if (body.passExamMin == null) updateSet.passExamMin = '30';
+      } else {
+        updateSet.assignmentMax = '0';
+        updateSet.examMax = '100';
+        if (body.passAssignmentMin == null) updateSet.passAssignmentMin = '0';
+        if (body.passExamMin == null) updateSet.passExamMin = '40';
+      }
+    }
+
     await db.update(schema.exams)
-      .set({
-        assignmentMarks: body.assignmentMarks != null ? String(body.assignmentMarks) : undefined,
-        passTotal: body.passTotal != null ? String(body.passTotal) : undefined,
-        passAssignmentMin: body.passAssignmentMin != null ? String(body.passAssignmentMin) : undefined,
-        passExamMin: body.passExamMin != null ? String(body.passExamMin) : undefined,
-        strongThreshold: body.strongThreshold != null ? String(body.strongThreshold) : undefined,
-        weakThreshold: body.weakThreshold != null ? String(body.weakThreshold) : undefined
-      })
+      .set(updateSet)
       .where(eq(schema.exams.id, id));
 
     // Recompute results immediately

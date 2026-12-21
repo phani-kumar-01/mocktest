@@ -17,7 +17,7 @@ import {
   StudentHomeResponse,
   StudentAttemptResponse,
   StudentQuestionItem
-} from '@nptel/shared';
+} from '@elite/shared';
 
 const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // All student routes require 'student' role
@@ -38,7 +38,13 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
   fastify.get('/exams/:examId/seb-config', async (request, reply) => {
     const { examId } = request.params as { examId: string };
     const appUrl = process.env.APP_URL || 'http://localhost:5173';
-    const startUrl = `${appUrl}/`;
+    const escapeXml = (s: string) =>
+      s.replace(/&/g, '&amp;')
+       .replace(/</g, '&lt;')
+       .replace(/>/g, '&gt;')
+       .replace(/"/g, '&quot;')
+       .replace(/'/g, '&apos;');
+    const startUrl = escapeXml(`${appUrl}/`);
     const sebXml = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -56,7 +62,7 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
 </dict>
 </plist>`;
     reply.header('Content-Type', 'application/seb');
-    reply.header('Content-Disposition', `attachment; filename="nptel-exam-${examId}.seb"`);
+    reply.header('Content-Disposition', `attachment; filename="elite-mock-exam-${examId}.seb"`);
     return reply.send(sebXml);
   });
 
@@ -242,11 +248,27 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       questionOrder,
       tabSwitches: 0,
       securityViolations: 0,
-      isSafeBrowser: isSeb || true,
+      isSafeBrowser: isSeb,
       clientMeta: { userAgent: ua, isSeb }
+    }).onConflictDoNothing({
+      target: [schema.attempts.examId, schema.attempts.studentId]
     }).returning();
 
-    return reply.status(201).send({ attemptId: attempt.id });
+    if (attempt) {
+      return reply.status(201).send({ attemptId: attempt.id });
+    }
+
+    // Concurrent start race: another request inserted the attempt first
+    const [racedExisting] = await db.select({ id: schema.attempts.id })
+      .from(schema.attempts)
+      .where(and(eq(schema.attempts.examId, examId), eq(schema.attempts.studentId, student.id)))
+      .limit(1);
+
+    if (!racedExisting) {
+      throw new AppError(500, 'ATTEMPT_CREATE_FAILED', 'Could not create or load exam attempt');
+    }
+
+    return reply.send({ attemptId: racedExisting.id });
   });
 
   // 3. GET /api/student/attempts/:id
@@ -263,13 +285,22 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       throw new AppError(404, 'NOT_FOUND', 'Attempt not found or access denied');
     }
 
-    // Lazy auto-submit check if deadline passed
+    // Lazy auto-submit check if deadline passed (atomic conditional update)
     if (attempt.status === 'in_progress' && now.getTime() > attempt.deadlineAt.getTime()) {
-      await db.update(schema.attempts)
+      const [updated] = await db.update(schema.attempts)
         .set({ status: 'auto_submitted', submittedAt: attempt.deadlineAt })
-        .where(eq(schema.attempts.id, attempt.id));
-      attempt.status = 'auto_submitted';
-      await computeAttemptResults(attempt.id);
+        .where(and(eq(schema.attempts.id, attempt.id), eq(schema.attempts.status, 'in_progress')))
+        .returning({ id: schema.attempts.id });
+      if (updated) {
+        attempt.status = 'auto_submitted';
+        await computeAttemptResults(attempt.id);
+      } else {
+        const [fresh] = await db.select({ status: schema.attempts.status })
+          .from(schema.attempts)
+          .where(eq(schema.attempts.id, attempt.id))
+          .limit(1);
+        if (fresh) attempt.status = fresh.status;
+      }
     }
 
     const remainingSeconds = calculateRemainingSeconds(attempt.deadlineAt, now);
@@ -364,7 +395,13 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     if (!attempt) throw new AppError(404, 'NOT_FOUND', 'Attempt not found');
 
     if (attempt.status !== 'in_progress') {
-      throw new AppError(400, 'ATTEMPT_NOT_IN_PROGRESS', 'Exam attempt is already submitted');
+      throw new AppError(409, 'ATTEMPT_NOT_IN_PROGRESS', 'Exam attempt is already submitted');
+    }
+
+    // Verify question belongs to this student's assigned question order
+    const qOrder = (attempt.questionOrder as { qid: string }[]) || [];
+    if (!qOrder.some(item => item.qid === qid)) {
+      throw new AppError(403, 'INVALID_QUESTION', 'Question is not assigned to this attempt');
     }
 
     // Check deadline + 3 seconds grace period
@@ -375,24 +412,45 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
 
     const body = SaveAnswerSchema.parse(request.body);
 
-    // Upsert answer
-    await db.insert(schema.answers)
-      .values({
-        attemptId: id,
-        questionId: qid,
-        chosen: body.chosen,
-        savedAt: now
+    // Lock attempt row so answer save cannot race past submit / autosubmit
+    const savedRemainingSeconds = await db.transaction(async (tx) => {
+      const [locked] = await tx.select({
+        status: schema.attempts.status,
+        deadlineAt: schema.attempts.deadlineAt
       })
-      .onConflictDoUpdate({
-        target: [schema.answers.attemptId, schema.answers.questionId],
-        set: {
+        .from(schema.attempts)
+        .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+        .for('update');
+
+      if (!locked) {
+        throw new AppError(404, 'NOT_FOUND', 'Attempt not found');
+      }
+      if (locked.status !== 'in_progress') {
+        throw new AppError(409, 'ATTEMPT_NOT_IN_PROGRESS', 'Exam attempt is already submitted');
+      }
+      if (now.getTime() > locked.deadlineAt.getTime() + graceMs) {
+        throw new AppError(403, 'DEADLINE_EXPIRED', 'Deadline has expired; answer cannot be saved');
+      }
+
+      await tx.insert(schema.answers)
+        .values({
+          attemptId: id,
+          questionId: qid,
           chosen: body.chosen,
           savedAt: now
-        }
-      });
+        })
+        .onConflictDoUpdate({
+          target: [schema.answers.attemptId, schema.answers.questionId],
+          set: {
+            chosen: body.chosen,
+            savedAt: now
+          }
+        });
 
-    const remainingSeconds = calculateRemainingSeconds(attempt.deadlineAt, now);
-    return reply.send({ saved: true, remainingSeconds });
+      return calculateRemainingSeconds(locked.deadlineAt, now);
+    });
+
+    return reply.send({ saved: true, remainingSeconds: savedRemainingSeconds });
   });
 
   // 5. POST /api/student/attempts/:id/submit
@@ -407,14 +465,18 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     if (!attempt) throw new AppError(404, 'NOT_FOUND', 'Attempt not found');
 
     if (attempt.status === 'in_progress') {
-      await db.update(schema.attempts)
+      // Atomic conditional update prevents double-submit race conditions
+      const [updated] = await db.update(schema.attempts)
         .set({
           status: 'submitted',
           submittedAt: new Date()
         })
-        .where(eq(schema.attempts.id, id));
+        .where(and(eq(schema.attempts.id, id), eq(schema.attempts.status, 'in_progress')))
+        .returning({ id: schema.attempts.id });
 
-      await computeAttemptResults(id);
+      if (updated) {
+        await computeAttemptResults(id);
+      }
     }
 
     return reply.send({ status: 'submitted' });

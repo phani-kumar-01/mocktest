@@ -5,11 +5,11 @@ import StudentLogin from './Login.js';
 import StudentHome from './Home.js';
 import StudentExam from './Exam.js';
 import { useStudentExamStore } from './store.js';
-import { AuthMeResponse, StudentAttemptResponse } from '@nptel/shared';
+import { AuthMeResponse, StudentAttemptResponse } from '@elite/shared';
 
 export default function StudentApp() {
   const [activeAttemptId, setActiveAttemptId] = useState<string | null>(null);
-  const [examTitle, setExamTitle] = useState<string>('NPTEL Mock Examination');
+  const [examTitle, setExamTitle] = useState<string>('Elite Mock Test');
   const { initExam, resetExam } = useStudentExamStore();
 
   // Check auth status

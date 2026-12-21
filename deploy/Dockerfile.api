@@ -13,8 +13,8 @@ RUN pnpm approve-builds --all && pnpm install --frozen-lockfile
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 
-RUN pnpm --filter @nptel/shared build
-RUN pnpm --filter @nptel/api build
+RUN pnpm --filter @elite/shared build
+RUN pnpm --filter @elite/api build
 
 FROM node:20-alpine AS runner
 WORKDIR /app

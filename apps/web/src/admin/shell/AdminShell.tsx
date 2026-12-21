@@ -32,9 +32,9 @@ export default function AdminShell({ user, children }: ShellProps) {
       <header className="bg-black text-white px-6 py-3.5 flex items-center justify-between border-b border-black z-20">
         <div className="flex items-center space-x-3">
           <span className="w-8 h-8 rounded bg-white text-black flex items-center justify-center font-black text-base border border-white">
-            M
+            E
           </span>
-          <span className="font-bold text-lg tracking-tight uppercase">NPTEL Exam Administration</span>
+          <span className="font-bold text-lg tracking-tight uppercase">Elite Mock Test Admin</span>
         </div>
 
         <div className="flex items-center space-x-4 text-sm">

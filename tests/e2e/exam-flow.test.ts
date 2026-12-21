@@ -254,7 +254,7 @@ describe('E2E Exam Lifecycle Flow (Phase 2 Integration)', () => {
     expect(sub2.statusCode).toBe(200);
   });
 
-  it('Step 8: Admin computes results and verifies NPTEL scoring', async () => {
+  it('Step 8: Admin computes results and verifies normalised scoring', async () => {
     const compRes = await app.inject({
       method: 'POST',
       url: `/api/admin/exams/${examId}/compute`,
