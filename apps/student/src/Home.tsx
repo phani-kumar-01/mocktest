@@ -30,11 +30,34 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
   const handleStartExam = async (examId: string, title?: string) => {
     setStarting(true);
     setStartError(null);
+
+    // Enter fullscreen synchronously inside the click gesture so the browser
+    // allows it immediately without getting stuck on a second button prompt.
+    try {
+      const el = document.documentElement as any;
+      if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
+        if (el.requestFullscreen) {
+          el.requestFullscreen().catch(() => {});
+        } else if (el.webkitRequestFullscreen) {
+          el.webkitRequestFullscreen();
+        }
+      }
+      const nav = navigator as any;
+      if (nav.keyboard && typeof nav.keyboard.lock === 'function') {
+        nav.keyboard.lock().catch(() => {});
+      }
+    } catch {
+      // Ignore fullscreen/keyboard-lock errors on unsupported browsers
+    }
+
     try {
       const res = await api.post(`/student/exams/${examId}/start`);
       onEnterExam(res.attemptId, title);
     } catch (err: any) {
       setStartError(err.message || 'Failed to start exam');
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
     } finally {
       setStarting(false);
     }
@@ -123,7 +146,7 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
                 disabled={starting}
                 className="btn-primary btn-lg w-full"
               >
-                {starting ? 'Entering Exam...' : (homeState.attemptId ? 'Resume Exam' : 'Start Exam')}
+                {starting ? 'Entering Exam...' : (homeState.attemptId ? 'Resume Exam' : "I'm Ready — Start Exam")}
               </button>
             ) : (
               <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-lg text-sm">

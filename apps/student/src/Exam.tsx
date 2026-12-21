@@ -35,18 +35,32 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(true);
 
-  // Fullscreen helper
+  // Fullscreen & Keyboard Lock helper
+  const lockKeyboard = async () => {
+    try {
+      const nav = navigator as any;
+      if (nav.keyboard && typeof nav.keyboard.lock === 'function') {
+        await nav.keyboard.lock();
+      }
+    } catch {
+      // Ignore on browsers without Keyboard Lock API support
+    }
+  };
+
   const enterFullscreen = async () => {
     try {
-      if (document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
-      } else if ((document.documentElement as any).webkitRequestFullscreen) {
-        await (document.documentElement as any).webkitRequestFullscreen();
+      const el = document.documentElement as any;
+      if (!document.fullscreenElement && !el.webkitFullscreenElement) {
+        if (el.requestFullscreen) {
+          await el.requestFullscreen();
+        } else if (el.webkitRequestFullscreen) {
+          await el.webkitRequestFullscreen();
+        }
       }
+      await lockKeyboard();
       setIsFullscreen(true);
     } catch (err) {
       console.warn('Fullscreen request failed:', err);
-      // Fallback: don't permanently block if browser prevents programmatic fullscreen
       setIsFullscreen(true);
     }
   };
@@ -55,16 +69,33 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   useEffect(() => {
     if (!requireSafeBrowser) return;
 
-    // Check initial state
     const isFs = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
-    if (!isFs) {
-      setIsFullscreen(false);
+    if (isFs) {
+      setIsFullscreen(true);
+      lockKeyboard();
+    } else {
+      // Attempt automatic fullscreen once on mount (works if user gesture is still active)
+      const el = document.documentElement as any;
+      if (el.requestFullscreen) {
+        el.requestFullscreen()
+          .then(() => {
+            setIsFullscreen(true);
+            lockKeyboard();
+          })
+          .catch(() => {
+            setIsFullscreen(false);
+          });
+      } else {
+        setIsFullscreen(false);
+      }
     }
 
     const handleFullscreenChange = () => {
       const activeFs = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
       setIsFullscreen(activeFs);
-      if (!activeFs) {
+      if (activeFs) {
+        lockKeyboard();
+      } else {
         logSecurityEvent('fullscreen_exit', 'Exited fullscreen mode');
       }
     };
@@ -75,6 +106,10 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     return () => {
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
       document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+      const nav = navigator as any;
+      if (nav.keyboard && typeof nav.keyboard.unlock === 'function') {
+        nav.keyboard.unlock();
+      }
     };
   }, [requireSafeBrowser, logSecurityEvent]);
 
@@ -146,24 +181,30 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [logTabEvent]);
 
-  // Keyboard navigation & DevTools/Shortcut Blocker
+  // Full Keyboard Lockdown (blocks all keys including Windows/Meta, PrintScreen, Esc, Alt, Ctrl, Function keys)
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Safe Browser: Block devtools and inspect keys
-      if (requireSafeBrowser) {
-        const isF12 = e.key === 'F12';
-        const isPrintScreen = e.key === 'PrintScreen';
-        const isCtrlShift = e.ctrlKey && e.shiftKey && ['i', 'j', 'c'].includes(e.key.toLowerCase());
-        const isCtrlKeyBlocked = e.ctrlKey && ['u', 'p', 's', 'c', 'v'].includes(e.key.toLowerCase());
+    const suspiciousKeys = new Set([
+      'Meta', 'OS', 'PrintScreen', 'Escape', 'ContextMenu', 'Alt', 'Control',
+      'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12'
+    ]);
 
-        if (isF12 || isPrintScreen || isCtrlShift || isCtrlKeyBlocked) {
-          e.preventDefault();
-          e.stopPropagation();
-          logSecurityEvent('shortcut_blocked', `Keyboard shortcut blocked: ${e.key}`);
-          return;
+    const handleBlockKey = (e: KeyboardEvent) => {
+      if (requireSafeBrowser) {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (e.type === 'keydown') {
+          if (e.key === 'PrintScreen') {
+            navigator.clipboard?.writeText?.('').catch(() => {});
+          }
+          if (suspiciousKeys.has(e.key) || e.metaKey || e.ctrlKey || e.altKey) {
+            logSecurityEvent('shortcut_blocked', `Key blocked: ${e.key}`);
+          }
         }
+        return false;
       }
 
+      if (e.type !== 'keydown') return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       if (e.key === 'ArrowRight') {
@@ -182,8 +223,14 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleBlockKey, true);
+    window.addEventListener('keyup', handleBlockKey, true);
+    window.addEventListener('keypress', handleBlockKey, true);
+    return () => {
+      window.removeEventListener('keydown', handleBlockKey, true);
+      window.removeEventListener('keyup', handleBlockKey, true);
+      window.removeEventListener('keypress', handleBlockKey, true);
+    };
   }, [currentIndex, questions, nextQuestion, prevQuestion, selectOption, requireSafeBrowser, logSecurityEvent]);
 
   // Redirect on submitted
