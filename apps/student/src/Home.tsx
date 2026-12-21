@@ -35,16 +35,22 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
     // allows it immediately without getting stuck on a second button prompt.
     try {
       const el = document.documentElement as any;
+      const lockKeys = () => {
+        const nav = navigator as any;
+        if (nav.keyboard && typeof nav.keyboard.lock === 'function') {
+          nav.keyboard.lock().catch(() => {});
+        }
+      };
+
       if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
         if (el.requestFullscreen) {
-          el.requestFullscreen().catch(() => {});
+          el.requestFullscreen().then(lockKeys).catch(() => {});
         } else if (el.webkitRequestFullscreen) {
           el.webkitRequestFullscreen();
+          lockKeys();
         }
-      }
-      const nav = navigator as any;
-      if (nav.keyboard && typeof nav.keyboard.lock === 'function') {
-        nav.keyboard.lock().catch(() => {});
+      } else {
+        lockKeys();
       }
     } catch {
       // Ignore fullscreen/keyboard-lock errors on unsupported browsers

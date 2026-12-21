@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { useStudentExamStore } from './store.js';
@@ -38,6 +38,15 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(true);
 
+  // Guard against false-positive violations triggered by our own fullscreen transitions
+  const ignoreViolationsUntilRef = useRef<number>(Date.now() + 1500);
+
+  const shouldIgnoreViolation = () => {
+    const storeStatus = useStudentExamStore.getState().status;
+    if (storeStatus !== 'in_progress') return true;
+    return Date.now() < ignoreViolationsUntilRef.current;
+  };
+
   // Fullscreen & Keyboard Lock helper
   const lockKeyboard = async () => {
     try {
@@ -51,6 +60,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   };
 
   const enterFullscreen = async () => {
+    ignoreViolationsUntilRef.current = Date.now() + 1500;
     try {
       const el = document.documentElement as any;
       if (!document.fullscreenElement && !el.webkitFullscreenElement) {
@@ -78,6 +88,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
       lockKeyboard();
     } else {
       // Attempt automatic fullscreen once on mount (works if user gesture is still active)
+      ignoreViolationsUntilRef.current = Date.now() + 1500;
       const el = document.documentElement as any;
       if (el.requestFullscreen) {
         el.requestFullscreen()
@@ -98,7 +109,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
       setIsFullscreen(activeFs);
       if (activeFs) {
         lockKeyboard();
-      } else {
+      } else if (!shouldIgnoreViolation()) {
         logSecurityEvent('fullscreen_exit', 'Exited fullscreen mode');
       }
     };
@@ -116,16 +127,34 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     };
   }, [requireSafeBrowser, logSecurityEvent]);
 
-  // Window Focus / Blur Guard (Alt-Tab, Switching Windows)
+  // Window Focus / Blur Guard (with short delay so momentary browser UI focus blips never count)
   useEffect(() => {
     if (!requireSafeBrowser) return;
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
 
     const handleBlur = () => {
-      logSecurityEvent('window_blur', 'Window lost focus / switched app');
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (!document.hasFocus() && !shouldIgnoreViolation()) {
+          logSecurityEvent('window_blur', 'Window lost focus / switched app');
+        }
+      }, 250);
+    };
+
+    const handleFocus = () => {
+      if (blurTimer) {
+        clearTimeout(blurTimer);
+        blurTimer = null;
+      }
     };
 
     window.addEventListener('blur', handleBlur);
-    return () => window.removeEventListener('blur', handleBlur);
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      if (blurTimer) clearTimeout(blurTimer);
+      window.removeEventListener('blur', handleBlur);
+      window.removeEventListener('focus', handleFocus);
+    };
   }, [requireSafeBrowser, logSecurityEvent]);
 
   // Clipboard & Context Menu Anti-Cheat Blockers
@@ -176,7 +205,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   // Tab switch listener
   useEffect(() => {
     const handleVisibility = () => {
-      if (document.hidden) {
+      if (document.hidden && !shouldIgnoreViolation()) {
         logTabEvent();
       }
     };
@@ -196,11 +225,11 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
         e.preventDefault();
         e.stopPropagation();
 
-        if (e.type === 'keydown') {
+        if (e.type === 'keydown' && !e.repeat) {
           if (e.key === 'PrintScreen') {
             navigator.clipboard?.writeText?.('').catch(() => {});
           }
-          if (suspiciousKeys.has(e.key) || e.metaKey || e.ctrlKey || e.altKey) {
+          if (!shouldIgnoreViolation() && (suspiciousKeys.has(e.key) || e.metaKey || e.ctrlKey || e.altKey)) {
             logSecurityEvent('shortcut_blocked', `Key blocked: ${e.key}`);
           }
         }
@@ -248,9 +277,10 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [status]);
 
-  // Redirect on submitted (exit fullscreen cleanly first)
+  // Redirect on submitted (exit fullscreen cleanly first without triggering a violation)
   useEffect(() => {
     if (status === 'submitted' || status === 'auto_submitted') {
+      ignoreViolationsUntilRef.current = Date.now() + 10000;
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
