@@ -21,9 +21,9 @@ export default function ExamsView() {
   const [excelStatus, setExcelStatus] = useState<string | null>(null);
   const [excelError, setExcelError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [durationMinutes, setDurationMinutes] = useState(60);
+  const [durationMinutes, setDurationMinutes] = useState(40);
   const [questionsPerStudent, setQuestionsPerStudent] = useState<string>(''); // blank = all uploaded MCQs
-  const [joinPolicy, setJoinPolicy] = useState<'FIXED_END' | 'FULL_DURATION'>('FIXED_END');
+  const [joinPolicy, setJoinPolicy] = useState<'FIXED_END' | 'FULL_DURATION'>('FULL_DURATION');
   const [lateJoinCutoff, setLateJoinCutoff] = useState<number | ''>('');
   const [batchFilter, setBatchFilter] = useState('');
   const [requireSafeBrowser, setRequireSafeBrowser] = useState(true);

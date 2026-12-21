@@ -237,7 +237,7 @@ async function main() {
       status: 'draft',
       durationMinutes: 40,
       extraMinutes: 0,
-      joinPolicy: 'FIXED_END',
+      joinPolicy: 'FULL_DURATION',
       questionsPerStudent: setRows.length,
       shuffleQuestions: true,
       shuffleOptions: true,
