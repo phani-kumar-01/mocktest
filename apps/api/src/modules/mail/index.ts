@@ -196,8 +196,9 @@ export async function sendEmail(options: {
       const data: any = await res.json();
       return { id: data?.messageId };
     } catch (err: any) {
-      console.warn('Brevo REST API failed:', err.message);
-      if (!process.env.RESEND_API_KEY && !process.env.SMTP_USER) throw err;
+      console.error('Brevo REST API failed:', err.message);
+      // Surface the real Brevo HTTPS API error instead of masking it behind a blocked SMTP 587 timeout
+      throw err;
     }
   }
 
