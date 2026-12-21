@@ -17,6 +17,7 @@ declare module 'fastify' {
       role: 'student' | 'admin';
       name: string;
       rollNo?: string;
+      batch?: string | null;
       username?: string;
       mustChangePassword?: boolean;
     };
@@ -128,51 +129,101 @@ export async function getSessionFromRequest(
 }
 
 export function requireRole(role: 'student' | 'admin') {
-  return async (request: FastifyRequest, reply: FastifyReply) => {
-    const session = await getSessionFromRequest(request, role);
-    if (!session) {
+  return async (request: FastifyRequest, _reply: FastifyReply) => {
+    const candidates: string[] = [];
+    if (role === 'admin') {
+      if (request.cookies.admin_sid) candidates.push(request.cookies.admin_sid);
+      if (request.cookies.sid && !candidates.includes(request.cookies.sid)) candidates.push(request.cookies.sid);
+    } else {
+      if (request.cookies.student_sid) candidates.push(request.cookies.student_sid);
+      if (request.cookies.sid && !candidates.includes(request.cookies.sid)) candidates.push(request.cookies.sid);
+    }
+
+    if (candidates.length === 0) {
       throw new AppError(401, 'UNAUTHORIZED', `Authentication required as ${role}`);
     }
 
-    if (session.userType !== role) {
-      throw new AppError(403, 'FORBIDDEN', `Access forbidden: requires ${role} role`);
+    const now = new Date();
+    for (const sid of candidates) {
+      if (role === 'admin') {
+        const [row] = await db.select({
+          sessionId: schema.sessions.id,
+          userType: schema.sessions.userType,
+          userId: schema.sessions.userId,
+          expiresAt: schema.sessions.expiresAt,
+          name: schema.admins.name,
+          username: schema.admins.username
+        })
+          .from(schema.sessions)
+          .innerJoin(schema.admins, eq(schema.sessions.userId, schema.admins.id))
+          .where(and(
+            eq(schema.sessions.id, sid),
+            eq(schema.sessions.userType, 'admin'),
+            eq(schema.sessions.revoked, false),
+            gt(schema.sessions.expiresAt, now)
+          ))
+          .limit(1);
+
+        if (row) {
+          request.session = {
+            id: row.sessionId,
+            userType: 'admin',
+            userId: row.userId,
+            expiresAt: row.expiresAt
+          };
+          request.sessionUser = {
+            id: row.userId,
+            role: 'admin',
+            name: row.name,
+            username: row.username
+          };
+          return;
+        }
+      } else {
+        const [row] = await db.select({
+          sessionId: schema.sessions.id,
+          userType: schema.sessions.userType,
+          userId: schema.sessions.userId,
+          expiresAt: schema.sessions.expiresAt,
+          name: schema.students.name,
+          rollNo: schema.students.rollNo,
+          batch: schema.students.batch,
+          active: schema.students.active,
+          mustChangePassword: schema.students.mustChangePassword
+        })
+          .from(schema.sessions)
+          .innerJoin(schema.students, eq(schema.sessions.userId, schema.students.id))
+          .where(and(
+            eq(schema.sessions.id, sid),
+            eq(schema.sessions.userType, 'student'),
+            eq(schema.sessions.revoked, false),
+            gt(schema.sessions.expiresAt, now)
+          ))
+          .limit(1);
+
+        if (row) {
+          if (!row.active) {
+            throw new AppError(401, 'UNAUTHORIZED', 'Student account not found or inactive');
+          }
+          request.session = {
+            id: row.sessionId,
+            userType: 'student',
+            userId: row.userId,
+            expiresAt: row.expiresAt
+          };
+          request.sessionUser = {
+            id: row.userId,
+            role: 'student',
+            name: row.name,
+            rollNo: row.rollNo,
+            batch: row.batch,
+            mustChangePassword: row.mustChangePassword || false
+          };
+          return;
+        }
+      }
     }
 
-    if (role === 'admin') {
-      const [admin] = await db.select()
-        .from(schema.admins)
-        .where(eq(schema.admins.id, session.userId))
-        .limit(1);
-
-      if (!admin) {
-        throw new AppError(401, 'UNAUTHORIZED', 'Admin account not found');
-      }
-
-      request.sessionUser = {
-        id: admin.id,
-        role: 'admin',
-        name: admin.name,
-        username: admin.username
-      };
-    } else {
-      const [student] = await db.select()
-        .from(schema.students)
-        .where(eq(schema.students.id, session.userId))
-        .limit(1);
-
-      if (!student || !student.active) {
-        throw new AppError(401, 'UNAUTHORIZED', 'Student account not found or inactive');
-      }
-
-      request.sessionUser = {
-        id: student.id,
-        role: 'student',
-        name: student.name,
-        rollNo: student.rollNo,
-        mustChangePassword: student.mustChangePassword || false
-      };
-    }
-
-    request.session = session;
+    throw new AppError(401, 'UNAUTHORIZED', `Authentication required as ${role}`);
   };
 }

@@ -19,6 +19,63 @@ import {
   StudentQuestionItem
 } from '@elite/shared';
 
+// Short-lived in-memory caches cut thousands of identical DB reads during exam bursts
+// while keeping admin changes (start/stop/extend) visible within ~10s. Disabled in tests.
+const CACHE_ENABLED = process.env.NODE_ENV !== 'test' && process.env.VITEST !== 'true';
+const LIVE_EXAMS_TTL_MS = 10_000;
+const EXAM_META_TTL_MS = 10_000;
+const POOL_TTL_MS = 60_000;
+
+let liveExamsCache: { expiresAt: number; data: (typeof schema.exams.$inferSelect)[] } | null = null;
+const examCache = new Map<string, { expiresAt: number; data: typeof schema.exams.$inferSelect | null }>();
+const poolCache = new Map<string, { expiresAt: number; data: { questionId: string; groupId: string | null }[] }>();
+
+async function getLiveExamsCached() {
+  const now = Date.now();
+  if (CACHE_ENABLED && liveExamsCache && liveExamsCache.expiresAt > now) {
+    return liveExamsCache.data;
+  }
+  const data = await db.select().from(schema.exams)
+    .where(eq(schema.exams.status, 'live'))
+    .orderBy(desc(schema.exams.startedAt));
+  if (CACHE_ENABLED) {
+    liveExamsCache = { expiresAt: now + LIVE_EXAMS_TTL_MS, data };
+  }
+  return data;
+}
+
+async function getExamCached(examId: string) {
+  const now = Date.now();
+  const hit = examCache.get(examId);
+  if (CACHE_ENABLED && hit && hit.expiresAt > now) {
+    return hit.data;
+  }
+  const [row] = await db.select().from(schema.exams).where(eq(schema.exams.id, examId)).limit(1);
+  const data = row || null;
+  if (CACHE_ENABLED) {
+    examCache.set(examId, { expiresAt: now + EXAM_META_TTL_MS, data });
+  }
+  return data;
+}
+
+async function getExamPoolCached(examId: string) {
+  const now = Date.now();
+  const hit = poolCache.get(examId);
+  if (CACHE_ENABLED && hit && hit.expiresAt > now) {
+    return hit.data;
+  }
+  const data = await db.select({
+    questionId: schema.examQuestions.id,
+    groupId: schema.examQuestions.groupId
+  })
+    .from(schema.examQuestions)
+    .where(eq(schema.examQuestions.examId, examId));
+  if (CACHE_ENABLED && data.length > 0) {
+    poolCache.set(examId, { expiresAt: now + POOL_TTL_MS, data });
+  }
+  return data;
+}
+
 const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // All student routes require 'student' role
   fastify.addHook('preHandler', requireRole('student'));
@@ -71,17 +128,11 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const student = request.sessionUser!;
     const now = new Date();
 
-    // Check student details for batch
-    const [studentRow] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
-    if (!studentRow || !studentRow.active) {
-      throw new AppError(401, 'UNAUTHORIZED', 'Student account is inactive');
-    }
-
-    // Find latest live exam, or latest ended/scheduled exam
-    const liveExams = await db.select().from(schema.exams).where(eq(schema.exams.status, 'live')).orderBy(desc(schema.exams.startedAt));
+    // Short TTL cache (skipped in tests so instant state changes reflect immediately)
+    const liveExams = await getLiveExamsCached();
     
-    // Find eligible live exam
-    let activeExam = liveExams.find(e => !e.batchFilter || e.batchFilter === studentRow.batch);
+    // Find eligible live exam using student.batch already loaded by requireRole()
+    const activeExam = liveExams.find(e => !e.batchFilter || e.batchFilter === student.batch);
 
     if (!activeExam) {
       // Check if student recently submitted an exam
@@ -170,23 +221,22 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const student = request.sessionUser!;
     const now = new Date();
 
-    const [studentRow] = await db.select().from(schema.students).where(eq(schema.students.id, student.id)).limit(1);
-    if (!studentRow || !studentRow.active) {
-      throw new AppError(401, 'UNAUTHORIZED', 'Student account is inactive');
-    }
+    // Fetch exam metadata and existing attempt in parallel (student already loaded by requireRole)
+    const [exam, existingRows] = await Promise.all([
+      getExamCached(examId),
+      db.select().from(schema.attempts)
+        .where(and(eq(schema.attempts.examId, examId), eq(schema.attempts.studentId, student.id)))
+        .limit(1)
+    ]);
 
-    const [exam] = await db.select().from(schema.exams).where(eq(schema.exams.id, examId)).limit(1);
     if (!exam) throw new AppError(404, 'NOT_FOUND', 'Exam not found');
 
-    if (exam.batchFilter && exam.batchFilter !== studentRow.batch) {
+    if (exam.batchFilter && exam.batchFilter !== student.batch) {
       throw new AppError(403, 'FORBIDDEN', 'You are not eligible for this exam');
     }
 
-    // Check if attempt already exists (idempotent resume)
-    const [existing] = await db.select().from(schema.attempts)
-      .where(and(eq(schema.attempts.examId, examId), eq(schema.attempts.studentId, student.id)))
-      .limit(1);
-
+    // Idempotent resume if attempt already exists
+    const existing = existingRows[0];
     if (existing) {
       return reply.send({ attemptId: existing.id });
     }
@@ -207,13 +257,8 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       throw new AppError(403, 'ENTRY_DENIED', entry.reason || 'Cannot enter exam at this time');
     }
 
-    // Fetch exam MCQ questions with group_id for group-aware clustering
-    const poolRows = await db.select({
-      questionId: schema.examQuestions.id,
-      groupId: schema.examQuestions.groupId
-    })
-      .from(schema.examQuestions)
-      .where(eq(schema.examQuestions.examId, examId));
+    // Cached question pool (avoids hundreds of identical DB scans during exam start bursts)
+    const poolRows = await getExamPoolCached(examId);
 
     if (poolRows.length === 0) {
       throw new AppError(400, 'NO_QUESTIONS', 'Exam has no questions uploaded yet');
@@ -312,22 +357,27 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const qOrder = attempt.questionOrder as { qid: string; options: string[] }[];
     const qids = qOrder.map(q => q.qid);
 
-    const qRows = await db.select({
-      id: schema.examQuestions.id,
-      groupId: schema.examQuestions.groupId,
-      paragraph: schema.examQuestions.paragraph,
-      concept: schema.examQuestions.concept,
-      topic: schema.examQuestions.topic,
-      bodyMd: schema.examQuestions.bodyMd,
-      codeSnippet: schema.examQuestions.codeSnippet,
-      codeLang: schema.examQuestions.codeLang,
-      optionA: schema.examQuestions.optionA,
-      optionB: schema.examQuestions.optionB,
-      optionC: schema.examQuestions.optionC,
-      optionD: schema.examQuestions.optionD
-    })
-      .from(schema.examQuestions)
-      .where(inArray(schema.examQuestions.id, qids));
+    // Fetch question bodies, existing answers, and exam config in parallel
+    const [qRows, userAnswers, exam] = await Promise.all([
+      db.select({
+        id: schema.examQuestions.id,
+        groupId: schema.examQuestions.groupId,
+        paragraph: schema.examQuestions.paragraph,
+        concept: schema.examQuestions.concept,
+        topic: schema.examQuestions.topic,
+        bodyMd: schema.examQuestions.bodyMd,
+        codeSnippet: schema.examQuestions.codeSnippet,
+        codeLang: schema.examQuestions.codeLang,
+        optionA: schema.examQuestions.optionA,
+        optionB: schema.examQuestions.optionB,
+        optionC: schema.examQuestions.optionC,
+        optionD: schema.examQuestions.optionD
+      })
+        .from(schema.examQuestions)
+        .where(inArray(schema.examQuestions.id, qids)),
+      db.select().from(schema.answers).where(eq(schema.answers.attemptId, id)),
+      getExamCached(attempt.examId)
+    ]);
 
     const qMap = new Map(qRows.map(q => [q.id, q]));
 
@@ -360,15 +410,10 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       };
     });
 
-    // Fetch existing answers
-    const userAnswers = await db.select().from(schema.answers).where(eq(schema.answers.attemptId, id));
     const answersMap: Record<string, string | null> = {};
     for (const ans of userAnswers) {
       answersMap[ans.questionId] = ans.chosen;
     }
-
-    const [exam] = await db.select({ requireSafeBrowser: schema.exams.requireSafeBrowser })
-      .from(schema.exams).where(eq(schema.exams.id, attempt.examId)).limit(1);
 
     const response: StudentAttemptResponse = {
       serverTime: now.toISOString(),
