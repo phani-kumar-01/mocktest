@@ -436,18 +436,18 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .innerJoin(schema.attempts, eq(schema.topicScores.attemptId, schema.attempts.id))
       .where(eq(schema.attempts.examId, id));
 
-    const studentTopicMap = new Map<string, { goodAt: string[]; leftToLearn: string[]; scores: { topic: string; pct: number; level: any }[] }>();
+    const studentTopicMap = new Map<string, { goodAt: Set<string>; leftToLearn: Set<string>; scores: { topic: string; pct: number; level: any }[] }>();
     for (const ts of tScores) {
       if (!studentTopicMap.has(ts.studentId)) {
-        studentTopicMap.set(ts.studentId, { goodAt: [], leftToLearn: [], scores: [] });
+        studentTopicMap.set(ts.studentId, { goodAt: new Set(), leftToLearn: new Set(), scores: [] });
       }
       const item = studentTopicMap.get(ts.studentId)!;
       const pctNum = Number(ts.pct || 0);
       item.scores.push({ topic: ts.topic, pct: pctNum, level: ts.level as any });
       if (ts.level === 'strong') {
-        item.goodAt.push(ts.topic);
+        item.goodAt.add(ts.topic);
       } else if (ts.level === 'weak' || ts.level === 'average') {
-        item.leftToLearn.push(ts.topic);
+        item.leftToLearn.add(ts.topic);
       }
     }
 
@@ -476,8 +476,8 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
         total: tot,
         passed: Boolean(r.passed),
         gradeLabel: r.gradeLabel || 'Not Passed',
-        goodAtTopics: tData?.goodAt || [],
-        leftToLearnTopics: tData?.leftToLearn || [],
+        goodAtTopics: tData ? Array.from(tData.goodAt).sort() : [],
+        leftToLearnTopics: tData ? Array.from(tData.leftToLearn).sort() : [],
         topicScores: tData?.scores || []
       };
     });

@@ -317,32 +317,32 @@ export default function ResultsView() {
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-1.5">
                           {r.goodAtTopics && r.goodAtTopics.length > 0 ? (
-                            r.goodAtTopics.map((topic: string) => (
+                            Array.from(new Set<string>(r.goodAtTopics)).map((topic: string) => (
                               <span
                                 key={topic}
-                                className="px-2 py-0.5 rounded bg-black text-white font-semibold text-[11px] inline-flex items-center"
+                                className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium text-[11px] inline-flex items-center"
                               >
                                 ✓ {topic}
                               </span>
                             ))
                           ) : (
-                            <span className="text-neutral-400 italic text-[11px]">— No topics above 70%</span>
+                            <span className="text-neutral-400 italic text-[11px]">No topics above 70%</span>
                           )}
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-1.5">
                           {r.leftToLearnTopics && r.leftToLearnTopics.length > 0 ? (
-                            r.leftToLearnTopics.map((topic: string) => (
+                            Array.from(new Set<string>(r.leftToLearnTopics)).map((topic: string) => (
                               <span
                                 key={topic}
-                                className="px-2 py-0.5 rounded bg-neutral-100 text-black border border-black font-semibold text-[11px] inline-flex items-center"
+                                className="px-2 py-0.5 rounded-full bg-red-50 text-brand-700 border border-red-200 font-medium text-[11px] inline-flex items-center"
                               >
                                 ⚠ {topic}
                               </span>
                             ))
                           ) : (
-                            <span className="text-black font-bold text-[11px]">✓ Mastered all topics!</span>
+                            <span className="text-emerald-700 font-semibold text-[11px]">✓ Mastered all topics</span>
                           )}
                         </div>
                       </td>
@@ -483,82 +483,93 @@ export default function ResultsView() {
             </div>
 
             {/* Safe Browser & Security Violations Audit Bar */}
-            <div className="bg-neutral-50 p-3 rounded border border-black flex items-center justify-between text-xs">
+            <div className="bg-[#fcfafa] p-3 rounded-lg border border-red-100 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center space-x-2">
-                <span className="font-bold text-black uppercase">🛡️ Safe Browser Mode:</span>
-                <span className="px-2 py-0.5 rounded font-bold text-[11px] bg-emerald-50 text-emerald-800 border border-emerald-600">
+                <span className="font-semibold text-[#2a2424] uppercase tracking-wide">Safe Browser Mode:</span>
+                <span className={`px-2 py-0.5 rounded-full font-semibold text-[11px] border ${
+                  studentAnalysis.attemptMeta?.isSafeBrowser
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-neutral-100 text-neutral-600 border-neutral-200'
+                }`}>
                   {studentAnalysis.attemptMeta?.isSafeBrowser ? 'Active & Enforced' : 'Standard'}
                 </span>
               </div>
-              <div className="flex items-center space-x-4 text-xs font-semibold">
+              <div className="flex items-center space-x-4 text-xs font-medium text-neutral-600">
                 <span>
-                  Tab Switches: <strong className="text-black">{studentAnalysis.attemptMeta?.tabSwitches || 0}</strong>
+                  Tab Switches: <strong className="text-[#2a2424]">{studentAnalysis.attemptMeta?.tabSwitches || 0}</strong>
                 </span>
                 <span>
-                  Total Violations: <strong className={((studentAnalysis.attemptMeta?.securityViolations || 0) + (studentAnalysis.attemptMeta?.tabSwitches || 0)) > 0 ? "text-red-600 font-bold" : "text-black"}>
+                  Total Violations: <strong className={((studentAnalysis.attemptMeta?.securityViolations || 0) + (studentAnalysis.attemptMeta?.tabSwitches || 0)) > 0 ? "text-red-600 font-bold" : "text-[#2a2424]"}>
                     {(studentAnalysis.attemptMeta?.securityViolations || 0) + (studentAnalysis.attemptMeta?.tabSwitches || 0)}
                   </strong>
                 </span>
               </div>
             </div>
 
-            {/* 1. WHAT TOPICS DID HE GOOD AT (Mastered Topics) */}
+            {/* 1. Strong Topics (Mastered) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="font-bold text-black text-sm uppercase flex items-center">
-                  <span className="w-2.5 h-2.5 rounded-full bg-black mr-2"></span>
-                  🏆 Topics Good At (Mastered / High Performance)
+                <h4 className="font-semibold text-[#2a2424] text-sm uppercase tracking-wide flex items-center">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 mr-2"></span>
+                  Strong Topics (Mastered)
                 </h4>
-                <span className="text-xs font-bold text-neutral-600">{studentAnalysis.goodAtTopics?.length || 0} Topics</span>
+                <span className="text-xs font-medium text-neutral-500">{studentAnalysis.goodAtTopics?.length || 0} Topics</span>
               </div>
 
               {studentAnalysis.goodAtTopics && studentAnalysis.goodAtTopics.length > 0 ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {studentAnalysis.goodAtTopics.map((g: any, i: number) => (
-                    <div key={i} className="p-3 bg-neutral-900 text-white rounded border border-black flex items-center justify-between">
+                    <div key={i} className="p-3 bg-emerald-50/70 text-[#2a2424] rounded-lg border border-emerald-200 flex items-center justify-between">
                       <div>
-                        <p className="font-bold text-xs uppercase text-white">{g.topic}</p>
-                        {g.subtopic && <p className="text-[11px] text-neutral-300">{g.subtopic}</p>}
-                        <p className="text-[10px] text-neutral-400 mt-1">{g.correct} of {g.total} correct</p>
+                        <p className="font-semibold text-xs uppercase text-emerald-900">{g.topic}</p>
+                        {g.subtopic && <p className="text-[11px] text-emerald-700">{g.subtopic}</p>}
+                        <p className="text-[10px] text-emerald-700/80 mt-1">{g.correct} of {g.total} correct</p>
                       </div>
                       <div className="text-right">
-                        <span className="text-lg font-black text-white">{g.pct.toFixed(0)}%</span>
-                        <span className="block text-[10px] text-neutral-300 font-bold uppercase">Strong</span>
+                        <span className="text-lg font-bold text-emerald-800">{g.pct.toFixed(0)}%</span>
+                        <span className="block text-[10px] text-emerald-700 font-semibold uppercase">Strong</span>
                       </div>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="p-3 bg-neutral-100 rounded border border-black text-xs text-neutral-600 italic">
-                  No topics reached the 70% mastery threshold. Needs general revision across the syllabus.
+                <div className="p-3 bg-[#fcfafa] rounded-lg border border-red-100 text-xs text-neutral-500 italic">
+                  No topics reached the 70% mastery threshold yet.
                 </div>
               )}
             </div>
 
-            {/* 2. WHAT HE LEFT LEARN (Topics Left to Learn / Weak Areas) */}
+            {/* 2. Topics to Revise (Needs Practice) */}
             <div className="space-y-3">
               <div className="flex items-center justify-between">
-                <h4 className="font-bold text-black text-sm uppercase flex items-center">
-                  <span className="w-2.5 h-2.5 rounded-full bg-neutral-400 mr-2"></span>
-                  ⚠️ What He Left to Learn (Needs Revision & Practice)
+                <h4 className="font-semibold text-[#2a2424] text-sm uppercase tracking-wide flex items-center">
+                  <span className="w-2.5 h-2.5 rounded-full bg-brand-600 mr-2"></span>
+                  Topics to Revise (Needs Practice)
                 </h4>
-                <span className="text-xs font-bold text-neutral-600">{studentAnalysis.leftToLearnTopics?.length || 0} Areas</span>
+                <span className="text-xs font-medium text-neutral-500">{studentAnalysis.leftToLearnTopics?.length || 0} Areas</span>
               </div>
 
               {studentAnalysis.leftToLearnTopics && studentAnalysis.leftToLearnTopics.length > 0 ? (
                 <div className="space-y-2">
-                  {studentAnalysis.leftToLearnTopics.map((l: any, i: number) => (
-                    <div key={i} className="p-3 bg-white text-black rounded border border-black flex items-center justify-between">
+                  {[...studentAnalysis.leftToLearnTopics]
+                    .sort((a: any, b: any) => {
+                      const topicCmp = String(a.topic).localeCompare(String(b.topic));
+                      if (topicCmp !== 0) return topicCmp;
+                      const diffOrder: Record<string, number> = { easy: 0, medium: 1, hard: 2 };
+                      return (diffOrder[String(a.subtopic || '').toLowerCase()] ?? 9) - (diffOrder[String(b.subtopic || '').toLowerCase()] ?? 9);
+                    })
+                    .map((l: any, i: number) => (
+                    <div key={i} className="p-3 bg-white text-[#2a2424] rounded-lg border border-red-100 flex items-center justify-between">
                       <div className="space-y-0.5">
-                        <p className="font-bold text-xs uppercase text-black">{l.topic} {l.subtopic ? `→ ${l.subtopic}` : ''}</p>
-                        <p className="text-xs text-neutral-600 font-medium">{l.recommendation}</p>
-                        <p className="text-[10px] text-neutral-500">{l.correct} of {l.total} questions answered correctly</p>
+                        <p className="font-semibold text-xs uppercase text-[#2a2424]">{l.topic}{l.subtopic ? ` · ${l.subtopic}` : ''}</p>
+                        <p className="text-xs text-neutral-500">{l.recommendation}</p>
+                        <p className="text-[10px] text-neutral-400">{l.correct} of {l.total} questions answered correctly</p>
                       </div>
                       <div className="text-right pl-4">
-                        <span className={`text-base font-black ${l.pct < 50 ? 'text-black font-extrabold' : 'text-neutral-700'}`}>
+                        <span className={`text-base font-bold ${l.pct < 50 ? 'text-brand-700' : 'text-neutral-700'}`}>
                           {l.pct.toFixed(0)}%
                         </span>
-                        <span className="block text-[10px] uppercase font-bold text-neutral-500">
+                        <span className="block text-[10px] uppercase font-semibold text-neutral-500">
                           {l.pct < 50 ? 'Critical' : 'Moderate'}
                         </span>
                       </div>
@@ -566,7 +577,7 @@ export default function ResultsView() {
                   ))}
                 </div>
               ) : (
-                <div className="p-3 bg-neutral-100 rounded border border-black text-xs text-black font-bold">
+                <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-xs text-emerald-800 font-semibold">
                   ✓ Perfect topic coverage! No weak areas identified.
                 </div>
               )}
