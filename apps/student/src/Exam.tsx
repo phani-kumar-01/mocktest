@@ -37,6 +37,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
 
   const [showSubmitModal, setShowSubmitModal] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(true);
+  const [showCheatSubmittedNotice, setShowCheatSubmittedNotice] = useState(false);
 
   // Guard against false-positive violations triggered by our own fullscreen transitions
   const ignoreViolationsUntilRef = useRef<number>(Date.now() + 1500);
@@ -285,7 +286,8 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
         document.exitFullscreen().catch(() => {});
       }
       if (cheatAutoSubmitted) {
-        alert('Your exam was automatically submitted and flagged for cheating after exceeding 3 warnings.');
+        setShowCheatSubmittedNotice(true);
+        return;
       }
       onFinished();
     }
@@ -304,6 +306,32 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
 
   return (
     <div className="h-screen flex flex-col bg-neutral-100 overflow-hidden select-none text-black">
+      {/* Cheat Auto-Submit Notice (replaces native browser alert) */}
+      {showCheatSubmittedNotice && (
+        <div className="fixed inset-0 z-[60] bg-neutral-950/85 backdrop-blur-md flex items-center justify-center p-6 text-center">
+          <div className="bg-white max-w-md w-full rounded-xl border border-red-200 p-8 space-y-5 shadow-2xl">
+            <div className="w-14 h-14 bg-red-50 text-red-700 border border-red-200 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">
+              !
+            </div>
+            <div>
+              <h2 className="text-xl font-bold text-[#2a2424] tracking-tight">Exam Auto-Submitted</h2>
+              <p className="text-sm text-neutral-600 mt-2 leading-relaxed">
+                Your exam was automatically submitted and flagged for cheating after exceeding 3 security warnings.
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                setShowCheatSubmittedNotice(false);
+                onFinished();
+              }}
+              className="btn-primary btn-lg w-full"
+            >
+              Return to Home
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Safe Browser Warning / Fullscreen Blocker Overlay */}
       {requireSafeBrowser && (!isFullscreen || warningMessage) && (
         <div className="fixed inset-0 z-50 bg-neutral-950/85 backdrop-blur-md flex items-center justify-center p-6 text-center">

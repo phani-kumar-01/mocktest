@@ -1,6 +1,6 @@
 import PDFDocument from 'pdfkit';
 import { getStudentAnalysis } from '../results/index.js';
-import { uploadObject, isStorageAvailable } from '../../lib/storage.js';
+import { uploadObject, getObject, isStorageAvailable } from '../../lib/storage.js';
 
 const PAGE_LEFT = 40;
 const PAGE_WIDTH = 515; // A4 (595pt) minus 40pt margins
@@ -74,7 +74,24 @@ function drawRoundedRect(
   doc.restore();
 }
 
-export async function generateStudentReportPdf(examId: string, studentId: string): Promise<Buffer> {
+export async function generateStudentReportPdf(
+  examId: string,
+  studentId: string,
+  options: { force?: boolean } = {}
+): Promise<Buffer> {
+  const cacheKey = `reports/${examId}/${studentId}.pdf`;
+
+  if (isStorageAvailable && !options.force) {
+    try {
+      const cached = await getObject(cacheKey);
+      if (cached && cached.length > 4 && cached.subarray(0, 4).toString() === '%PDF') {
+        return cached;
+      }
+    } catch {
+      // Cache miss or transient storage error — fall through and regenerate cleanly
+    }
+  }
+
   const analysis = await getStudentAnalysis(examId, studentId);
 
   return new Promise<Buffer>((resolve, reject) => {
@@ -85,7 +102,7 @@ export async function generateStudentReportPdf(examId: string, studentId: string
     doc.on('end', () => {
       const buffer = Buffer.concat(chunks);
       if (isStorageAvailable) {
-        uploadObject(`reports/${examId}/${studentId}.pdf`, buffer, 'application/pdf').catch(() => {});
+        uploadObject(cacheKey, buffer, 'application/pdf').catch(() => {});
       }
       resolve(buffer);
     });

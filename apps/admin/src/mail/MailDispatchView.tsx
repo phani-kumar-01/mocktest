@@ -98,7 +98,7 @@ export default function MailDispatchView() {
       setActionMessage(`Enqueued ${res.enqueuedCount || 0} emails into the delivery queue.`);
       refetchMail();
     } catch (err: any) {
-      alert(err.message || 'Failed to publish results');
+      setActionMessage(`Error: ${err.message || 'Failed to publish results'}`);
     } finally {
       setIsPublishing(false);
     }
@@ -116,7 +116,7 @@ export default function MailDispatchView() {
       setSelectedStudentIds([]);
       refetchMail();
     } catch (err: any) {
-      alert(err.message || 'Failed to enqueue selected students');
+      setActionMessage(`Error: ${err.message || 'Failed to enqueue selected students'}`);
     } finally {
       setIsSendingSelected(false);
     }
@@ -130,7 +130,7 @@ export default function MailDispatchView() {
       setActionMessage(`Re-enqueued ${res.retriedCount || 0} failed email(s).`);
       refetchMail();
     } catch (err: any) {
-      alert(err.message || 'Failed to retry');
+      setActionMessage(`Error: ${err.message || 'Failed to retry'}`);
     } finally {
       setIsRetryingFailed(false);
     }
@@ -141,10 +141,10 @@ export default function MailDispatchView() {
     setActionMessage(null);
     try {
       const res: any = await api.post(`/admin/exams/${selectedExamId}/students/${studentId}/mail/send-now`);
-      setActionMessage(`✓ Success: ${res.message || `Delivered to ${rollNo}`}`);
+      setActionMessage(`Success: ${res.message || `Delivered to ${rollNo}`}`);
       refetchMail();
     } catch (err: any) {
-      alert(err.message || `Failed to send email to ${rollNo}`);
+      setActionMessage(`Error: ${err.message || `Failed to send email to ${rollNo}`}`);
     } finally {
       setSendingNowId(null);
     }
@@ -198,7 +198,7 @@ export default function MailDispatchView() {
             <span className="w-2 h-2 rounded-full bg-black mr-2"></span>
             SMTP / Email Connection Test
           </h3>
-          <span className="text-[11px] font-mono text-neutral-600">Provider: Brevo SMTP (Port 587)</span>
+          <span className="text-[11px] font-mono text-neutral-600">Provider: Brevo HTTPS API (Port 443)</span>
         </div>
 
         <form onSubmit={handleSendTestMail} className="flex flex-col sm:flex-row items-center gap-3">
@@ -234,7 +234,11 @@ export default function MailDispatchView() {
 
       {/* Action Notification Banner */}
       {actionMessage && (
-        <div className="p-3 bg-neutral-100 border border-black rounded text-xs font-bold text-black flex items-center justify-between">
+        <div className={`p-3 border rounded-lg text-xs font-medium flex items-center justify-between ${
+          actionMessage.startsWith('Error:')
+            ? 'bg-red-50 border-red-200 text-red-800'
+            : 'bg-brand-50 border-red-100 text-brand-700'
+        }`}>
           <span>{actionMessage}</span>
           <button onClick={() => setActionMessage(null)} className="btn-ghost btn-sm px-2">✕</button>
         </div>
