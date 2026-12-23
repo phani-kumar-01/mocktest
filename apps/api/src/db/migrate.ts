@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS exams (
   weak_threshold numeric DEFAULT 50,
   grade_tiers jsonb DEFAULT '[{"min":90,"label":"Distinction"},{"min":75,"label":"First Class"},{"min":60,"label":"Merit"},{"min":40,"label":"Pass"}]',
   results_published boolean DEFAULT false,
+  scoring_active boolean DEFAULT false,
   require_safe_browser boolean DEFAULT true,
   source_filename text,
   parent_exam_id uuid REFERENCES exams(id),
@@ -237,6 +238,7 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS instance_number integer DEFAULT 1;
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS require_safe_browser boolean DEFAULT true;
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS subject text;
 ALTER TABLE exams ADD COLUMN IF NOT EXISTS source_filename text;
+ALTER TABLE exams ADD COLUMN IF NOT EXISTS scoring_active boolean DEFAULT false;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS is_safe_browser boolean DEFAULT true;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS security_violations integer DEFAULT 0;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS client_meta jsonb;

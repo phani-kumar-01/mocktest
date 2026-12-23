@@ -79,6 +79,7 @@ export const exams = pgTable('exams', {
     { min: 40, label: 'Pass' }
   ]),
   resultsPublished: boolean('results_published').default(false),
+  scoringActive: boolean('scoring_active').default(false),
   requireSafeBrowser: boolean('require_safe_browser').default(true),
   sourceFilename: text('source_filename'),
   parentExamId: uuid('parent_exam_id'),

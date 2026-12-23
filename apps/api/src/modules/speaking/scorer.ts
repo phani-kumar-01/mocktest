@@ -1,0 +1,261 @@
+import { KeyPoint } from '@elite/shared';
+
+export type EmbedderFn = (texts: string[]) => Promise<number[][]>;
+
+export interface ScoringThresholds {
+  coveredThreshold: number; // default 0.65
+  partialThreshold: number; // default 0.45
+  borderlineBand: number;   // default 0.05
+  windowSize: number;       // default 40 words
+  windowStep: number;       // default 20 words
+}
+
+export interface PointScoreResult {
+  text: string;
+  maxMarks: number;
+  awardedMarks: number;
+  similarity: number;
+  matchedWindow: string;
+  status: 'covered' | 'partial' | 'missing';
+  flags: string[];
+}
+
+export interface TranscriptScoringOutput {
+  suggestedScore: number | null;
+  pointResults: PointScoreResult[];
+  flags: string[];
+  wordCount: number;
+}
+
+export function getScoringThresholds(): ScoringThresholds {
+  const num = (envKey: string, fallback: number) => {
+    const raw = process.env[envKey];
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? parsed : fallback;
+  };
+  return {
+    coveredThreshold: num('SPEAKING_COVERED_THRESHOLD', 0.65),
+    partialThreshold: num('SPEAKING_PARTIAL_THRESHOLD', 0.45),
+    borderlineBand: num('SPEAKING_BORDERLINE_BAND', 0.05),
+    windowSize: num('SPEAKING_WINDOW_SIZE', 40),
+    windowStep: num('SPEAKING_WINDOW_STEP', 20)
+  };
+}
+
+export function splitTranscriptWindows(
+  transcript: string,
+  windowSize = 40,
+  windowStep = 20
+): string[] {
+  const words = transcript.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+  if (words.length <= windowSize) return [words.join(' ')];
+
+  const windows: string[] = [];
+  for (let start = 0; start < words.length; start += windowStep) {
+    const slice = words.slice(start, start + windowSize);
+    if (slice.length === 0) break;
+    windows.push(slice.join(' '));
+    if (start + windowSize >= words.length) break;
+  }
+  return windows;
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < len; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  if (normA === 0 || normB === 0) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+const NEGATION_RE = /\b(not|no|never|none|nothing|neither|nor|cannot|can't|don't|doesn't|didn't|won't|wouldn't|shouldn't|isn't|aren't|wasn't|weren't|without)\b/i;
+
+const KNOWN_OPPOSING_PAIRS: [string, string][] = [
+  ['lifo', 'fifo'],
+  ['stack', 'queue'],
+  ['push', 'pop'],
+  ['enqueue', 'dequeue'],
+  ['min', 'max'],
+  ['ascending', 'descending'],
+  ['synchronous', 'asynchronous'],
+  ['mutable', 'immutable'],
+  ['static', 'dynamic'],
+  ['compiled', 'interpreted'],
+  ['tcp', 'udp']
+];
+
+function hasNegation(text: string): boolean {
+  return NEGATION_RE.test(text);
+}
+
+function hasOpposingTermMismatch(keyPoint: string, matchedWindow: string): boolean {
+  const kpLower = keyPoint.toLowerCase();
+  const winLower = matchedWindow.toLowerCase();
+  for (const [a, b] of KNOWN_OPPOSING_PAIRS) {
+    const aRe = new RegExp(`\\b${a}\\b`, 'i');
+    const bRe = new RegExp(`\\b${b}\\b`, 'i');
+    if (aRe.test(kpLower) && !bRe.test(kpLower) && bRe.test(winLower) && !aRe.test(winLower)) {
+      return true;
+    }
+    if (bRe.test(kpLower) && !aRe.test(kpLower) && aRe.test(winLower) && !bRe.test(winLower)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function scoreTranscriptWithEmbedder(params: {
+  transcript: string;
+  keyPoints: KeyPoint[];
+  sttError?: string | null;
+  embedder: EmbedderFn;
+  thresholds?: Partial<ScoringThresholds>;
+}): Promise<TranscriptScoringOutput> {
+  const thresholds: ScoringThresholds = {
+    ...getScoringThresholds(),
+    ...(params.thresholds || {})
+  };
+
+  const trimmed = (params.transcript || '').trim();
+  const words = trimmed ? trimmed.split(/\s+/).filter(Boolean) : [];
+  const wordCount = words.length;
+  const globalFlags = new Set<string>();
+
+  if (params.sttError) {
+    globalFlags.add('stt_error');
+  }
+
+  // Empty transcript goes directly to teacher review (never auto-zeroed)
+  if (wordCount === 0) {
+    globalFlags.add('empty_transcript');
+    return {
+      suggestedScore: null,
+      wordCount: 0,
+      flags: Array.from(globalFlags),
+      pointResults: params.keyPoints.map(kp => ({
+        text: kp.text,
+        maxMarks: kp.marks,
+        awardedMarks: 0,
+        similarity: 0,
+        matchedWindow: '',
+        status: 'missing',
+        flags: ['empty_transcript']
+      }))
+    };
+  }
+
+  if (wordCount < 10) {
+    globalFlags.add('short_transcript');
+  }
+
+  const windows = splitTranscriptWindows(trimmed, thresholds.windowSize, thresholds.windowStep);
+  const kpTexts = params.keyPoints.map(k => k.text);
+  const allTexts = [...kpTexts, ...windows];
+  const embeddings = await params.embedder(allTexts);
+
+  const kpEmbeds = embeddings.slice(0, kpTexts.length);
+  const winEmbeds = embeddings.slice(kpTexts.length);
+
+  let suggestedScore = 0;
+  const pointResults: PointScoreResult[] = [];
+
+  for (let i = 0; i < params.keyPoints.length; i++) {
+    const kp = params.keyPoints[i];
+    const kpVec = kpEmbeds[i] || [];
+    let bestSim = -1;
+    let bestWindow = windows[0] || '';
+
+    for (let j = 0; j < windows.length; j++) {
+      const sim = cosineSimilarity(kpVec, winEmbeds[j] || []);
+      if (sim > bestSim) {
+        bestSim = sim;
+        bestWindow = windows[j];
+      }
+    }
+
+    const sim = bestSim < 0 ? 0 : Math.round(bestSim * 1000) / 1000;
+    let status: 'covered' | 'partial' | 'missing' = 'missing';
+    let awardedMarks = 0;
+
+    if (sim >= thresholds.coveredThreshold) {
+      status = 'covered';
+      awardedMarks = kp.marks;
+    } else if (sim >= thresholds.partialThreshold) {
+      status = 'partial';
+      awardedMarks = Math.round((kp.marks / 2) * 100) / 100;
+    }
+
+    const pointFlags: string[] = [];
+    if (
+      Math.abs(sim - thresholds.coveredThreshold) <= thresholds.borderlineBand ||
+      Math.abs(sim - thresholds.partialThreshold) <= thresholds.borderlineBand
+    ) {
+      pointFlags.push('borderline_score');
+      globalFlags.add('borderline_score');
+    }
+
+    if (hasNegation(kp.text) !== hasNegation(bestWindow)) {
+      pointFlags.push('negation_mismatch');
+      globalFlags.add('negation_mismatch');
+    }
+
+    if (hasOpposingTermMismatch(kp.text, bestWindow)) {
+      pointFlags.push('term_mismatch');
+      globalFlags.add('term_mismatch');
+    }
+
+    suggestedScore += awardedMarks;
+    pointResults.push({
+      text: kp.text,
+      maxMarks: kp.marks,
+      awardedMarks,
+      similarity: sim,
+      matchedWindow: bestWindow,
+      status,
+      flags: pointFlags
+    });
+  }
+
+  return {
+    suggestedScore: Math.round(suggestedScore * 100) / 100,
+    pointResults,
+    flags: Array.from(globalFlags),
+    wordCount
+  };
+}
+
+let cachedPipelinePromise: Promise<any> | null = null;
+
+/**
+ * Lazy-load Xenova/all-MiniLM-L6-v2 (dtype: 'q8', mean pooling, normalised)
+ * ONLY when post-exam scoring starts.
+ */
+export async function getDefaultEmbedder(): Promise<EmbedderFn> {
+  if (!cachedPipelinePromise) {
+    cachedPipelinePromise = (async () => {
+      const modName = '@huggingface/transformers';
+      const { pipeline } = await import(modName);
+      return pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
+        dtype: 'q8'
+      });
+    })();
+  }
+
+  const extractor = await cachedPipelinePromise;
+  return async (texts: string[]) => {
+    const out = await extractor(texts, { pooling: 'mean', normalize: true });
+    if (typeof out?.tolist === 'function') {
+      return out.tolist() as number[][];
+    }
+    return [];
+  };
+}
