@@ -111,6 +111,7 @@ export async function processOnePendingSpokenRow(embedderOverride?: EmbedderFn):
       transcript: claimed.transcript || '',
       keyPoints,
       sttError: claimed.sttError,
+      questionId: claimed.questionId,
       embedder
     });
 
@@ -152,7 +153,15 @@ export const job: JobDefinition = {
   run: async () => {
     await resetStuckSpokenRows(STUCK_LOCK_MS);
     if (await isAnyExamLive()) return;
-    await processOnePendingSpokenRow();
+
+    // Drain pending rows back-to-back instead of waiting 10s between each row.
+    // Stops immediately if any exam goes live or after maxPerTick rows.
+    const maxPerTick = 500;
+    for (let i = 0; i < maxPerTick; i++) {
+      if (await isAnyExamLive()) break;
+      const didWork = await processOnePendingSpokenRow();
+      if (!didWork) break;
+    }
   }
 };
 

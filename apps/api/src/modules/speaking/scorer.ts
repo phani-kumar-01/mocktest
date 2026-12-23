@@ -73,8 +73,9 @@ export function cosineSimilarity(a: number[], b: number[]): number {
     normA += a[i] * a[i];
     normB += b[i] * b[i];
   }
+  const denom = Math.max(Math.sqrt(normA) * Math.sqrt(normB), 1e-12);
   if (normA === 0 || normB === 0) return 0;
-  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+  return dot / denom;
 }
 
 const NEGATION_RE = /\b(not|no|never|none|nothing|neither|nor|cannot|can't|don't|doesn't|didn't|won't|wouldn't|shouldn't|isn't|aren't|wasn't|weren't|without)\b/i;
@@ -113,11 +114,20 @@ function hasOpposingTermMismatch(keyPoint: string, matchedWindow: string): boole
   return false;
 }
 
+const MAX_KP_CACHE_ENTRIES = 500;
+const defaultKeyPointCache = new Map<string, number[][]>();
+
+export function clearKeyPointCache() {
+  defaultKeyPointCache.clear();
+}
+
 export async function scoreTranscriptWithEmbedder(params: {
   transcript: string;
   keyPoints: KeyPoint[];
   sttError?: string | null;
   embedder: EmbedderFn;
+  questionId?: string;
+  keyPointCache?: Map<string, number[][]>;
   thresholds?: Partial<ScoringThresholds>;
 }): Promise<TranscriptScoringOutput> {
   const thresholds: ScoringThresholds = {
@@ -159,11 +169,29 @@ export async function scoreTranscriptWithEmbedder(params: {
 
   const windows = splitTranscriptWindows(trimmed, thresholds.windowSize, thresholds.windowStep);
   const kpTexts = params.keyPoints.map(k => k.text);
-  const allTexts = [...kpTexts, ...windows];
-  const embeddings = await params.embedder(allTexts);
+  const cache = params.keyPointCache ?? (params.questionId ? defaultKeyPointCache : undefined);
+  const cacheKey = params.questionId ? `${params.questionId}::${kpTexts.join('|')}` : undefined;
 
-  const kpEmbeds = embeddings.slice(0, kpTexts.length);
-  const winEmbeds = embeddings.slice(kpTexts.length);
+  let kpEmbeds: number[][];
+  let winEmbeds: number[][];
+
+  if (cache && cacheKey && cache.has(cacheKey)) {
+    kpEmbeds = cache.get(cacheKey)!;
+    winEmbeds = await params.embedder(windows);
+  } else {
+    // Batch key points + windows in a single inference call (faster on CPU)
+    const embeddings = await params.embedder([...kpTexts, ...windows]);
+    kpEmbeds = embeddings.slice(0, kpTexts.length);
+    winEmbeds = embeddings.slice(kpTexts.length);
+
+    if (cache && cacheKey && kpEmbeds.length > 0) {
+      if (cache.size >= MAX_KP_CACHE_ENTRIES) {
+        const oldestKey = cache.keys().next().value;
+        if (oldestKey !== undefined) cache.delete(oldestKey);
+      }
+      cache.set(cacheKey, kpEmbeds);
+    }
+  }
 
   let suggestedScore = 0;
   const pointResults: PointScoreResult[] = [];
@@ -237,7 +265,7 @@ let cachedPipelinePromise: Promise<any> | null = null;
 
 /**
  * Lazy-load Xenova/all-MiniLM-L6-v2 (dtype: 'q8', mean pooling, normalised)
- * ONLY when post-exam scoring starts.
+ * with low-memory ONNX Runtime settings tuned for 512 MB / fractional vCPU hosts.
  */
 export async function getDefaultEmbedder(): Promise<EmbedderFn> {
   if (!cachedPipelinePromise) {
@@ -245,17 +273,32 @@ export async function getDefaultEmbedder(): Promise<EmbedderFn> {
       const modName = '@huggingface/transformers';
       const { pipeline } = await import(modName);
       return pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2', {
-        dtype: 'q8'
+        dtype: 'q8',
+        session_options: {
+          enableCpuMemArena: false,
+          intraOpNumThreads: 1,
+          interOpNumThreads: 1,
+          executionMode: 'sequential',
+          graphOptimizationLevel: 'all'
+        }
       });
     })();
   }
 
   const extractor = await cachedPipelinePromise;
   return async (texts: string[]) => {
+    if (texts.length === 0) return [];
     const out = await extractor(texts, { pooling: 'mean', normalize: true });
-    if (typeof out?.tolist === 'function') {
-      return out.tolist() as number[][];
+    try {
+      if (typeof out?.tolist === 'function') {
+        return out.tolist() as number[][];
+      }
+      return [];
+    } finally {
+      // Explicitly free native tensor memory right after copying to JS arrays
+      if (typeof out?.dispose === 'function') {
+        out.dispose();
+      }
     }
-    return [];
   };
 }
