@@ -1,4 +1,4 @@
-FROM node:20-alpine AS builder
+FROM node:20-slim AS builder
 
 WORKDIR /app
 RUN npm install -g pnpm@12.15.0
@@ -6,7 +6,8 @@ RUN npm install -g pnpm@12.15.0
 COPY pnpm-workspace.yaml package.json pnpm-lock.yaml tsconfig.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
-COPY apps/web/package.json ./apps/web/
+COPY apps/admin/package.json ./apps/admin/
+COPY apps/student/package.json ./apps/student/
 
 RUN pnpm approve-builds --all && pnpm install --frozen-lockfile
 
@@ -16,7 +17,7 @@ COPY apps/api ./apps/api
 RUN pnpm --filter @elite/shared build
 RUN pnpm --filter @elite/api build
 
-FROM node:20-alpine AS runner
+FROM node:20-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 RUN npm install -g pnpm@12.15.0

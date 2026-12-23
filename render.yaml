@@ -17,3 +17,21 @@ services:
         sync: false
       - key: SESSION_SECRET
         generateValue: true
+      # Neon Object Storage (for PDF report cache + speaking exam audio backups)
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        value: us-east-2
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: NEON_STORAGE_BUCKET
+        value: assets
+      # Speaking exam scoring thresholds (optional overrides)
+      - key: SPEAKING_COVERED_THRESHOLD
+        value: "0.65"
+      - key: SPEAKING_PARTIAL_THRESHOLD
+        value: "0.45"
+      - key: SPEAKING_BORDERLINE_BAND
+        value: "0.05"
