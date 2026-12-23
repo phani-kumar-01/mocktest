@@ -4,13 +4,43 @@ import { eq, sql, asc } from 'drizzle-orm';
 import { db, schema } from '../../db/client.js';
 import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
-import { ExcelQuestionRowSchema, ExcelQuestionRow } from '@elite/shared';
+import { ExcelQuestionRowSchema, ExcelQuestionRow, KeyPoint } from '@elite/shared';
 import { uploadObject, isStorageAvailable } from '../../lib/storage.js';
 
 /**
- * Parse an Excel (.xlsx) buffer of MCQ questions.
- * Supports the standard template columns (topic, subtopic, question, code, code_lang,
- * option_a, option_b, option_c, option_d, correct, marks, negative, explanation).
+ * Parse a key_points cell in the format: "point:marks | point:marks".
+ */
+export function parseKeyPointsCell(raw: string): KeyPoint[] {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return [];
+
+  const segments = trimmed.split('|').map(s => s.trim()).filter(Boolean);
+  const result: KeyPoint[] = [];
+
+  for (const seg of segments) {
+    const colonIdx = seg.lastIndexOf(':');
+    if (colonIdx <= 0) {
+      throw new Error(`Invalid key_points entry "${seg}". Expected "point:marks".`);
+    }
+    const text = seg.slice(0, colonIdx).trim();
+    const marksRaw = seg.slice(colonIdx + 1).trim();
+    const marks = Number(marksRaw);
+    if (!text) {
+      throw new Error(`Missing key point text in "${seg}".`);
+    }
+    if (!Number.isFinite(marks) || marks <= 0) {
+      throw new Error(`Key point marks must be a positive number in "${seg}".`);
+    }
+    result.push({ text, marks });
+  }
+
+  return result;
+}
+
+/**
+ * Parse an Excel (.xlsx) buffer of questions (mcq, speak, choose_explain).
+ * Supports both legacy 13-column MCQ spreadsheets and extended speaking columns
+ * (type, explain_on, prep_seconds, speak_seconds, key_points).
  */
 export async function parseQuestionsExcel(fileBuffer: Buffer): Promise<{
   validRows: ExcelQuestionRow[];
@@ -28,29 +58,79 @@ export async function parseQuestionsExcel(fileBuffer: Buffer): Promise<{
   const validRows: ExcelQuestionRow[] = [];
   const seenQuestions = new Set<string>();
 
+  // Build header -> 1-based column index map (case-insensitive)
+  const headerMap = new Map<string, number>();
+  const headerRow = sheet.getRow(1);
+  headerRow.eachCell((cell, colNumber) => {
+    const key = String(cell.text || '').trim().toLowerCase();
+    if (key) headerMap.set(key, colNumber);
+  });
+
+  const colIdx = (name: string, fallbackIdx: number) => headerMap.get(name) ?? fallbackIdx;
+
   sheet.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return; // Skip header
 
-    const rawRow = {
-      topic: String(row.getCell(1).text || '').trim() || 'General',
-      subtopic: String(row.getCell(2).text || '').trim(),
-      question: String(row.getCell(3).text || '').trim(),
-      code: String(row.getCell(4).text || '').trim(),
-      code_lang: String(row.getCell(5).text || 'python').trim(),
-      option_a: String(row.getCell(6).text || '').trim(),
-      option_b: String(row.getCell(7).text || '').trim(),
-      option_c: String(row.getCell(8).text || '').trim(),
-      option_d: String(row.getCell(9).text || '').trim(),
-      correct: String(row.getCell(10).text || '').trim().toLowerCase(),
-      marks: Number(row.getCell(11).value) || 1,
-      negative: Number(row.getCell(12).value) || 0,
-      explanation: String(row.getCell(13).text || '').trim()
+    const getText = (name: string, fallback: number, allowMissingHeader = false) => {
+      const idx = allowMissingHeader ? headerMap.get(name) : colIdx(name, fallback);
+      if (!idx) return '';
+      return String(row.getCell(idx).text || '').trim();
     };
 
+    const getRawVal = (name: string, fallback: number, allowMissingHeader = false) => {
+      const idx = allowMissingHeader ? headerMap.get(name) : colIdx(name, fallback);
+      if (!idx) return undefined;
+      return row.getCell(idx).value;
+    };
+
+    const questionText = getText('question', 3);
+    const optionA = getText('option_a', 6);
+    const optionB = getText('option_b', 7);
+    const rawType = getText('type', 14, true).toLowerCase() || 'mcq';
+
     // Skip completely blank rows
-    if (!rawRow.question && !rawRow.option_a && !rawRow.option_b) {
+    if (!questionText && !optionA && !optionB) {
       return;
     }
+
+    let parsedKeyPoints: KeyPoint[] = [];
+    const rawKeyPoints = getText('key_points', 18, true);
+    if (rawKeyPoints) {
+      try {
+        parsedKeyPoints = parseKeyPointsCell(rawKeyPoints);
+      } catch (err: any) {
+        errors.push({
+          row: rowNumber,
+          field: 'key_points',
+          message: err.message || 'Invalid key_points format'
+        });
+        return;
+      }
+    }
+
+    const prepRaw = getRawVal('prep_seconds', 16, true);
+    const speakRaw = getRawVal('speak_seconds', 17, true);
+
+    const rawRow = {
+      topic: getText('topic', 1) || 'General',
+      subtopic: getText('subtopic', 2),
+      question: questionText,
+      code: getText('code', 4),
+      code_lang: getText('code_lang', 5) || 'python',
+      option_a: optionA,
+      option_b: optionB,
+      option_c: getText('option_c', 8),
+      option_d: getText('option_d', 9),
+      correct: getText('correct', 10).toLowerCase(),
+      marks: Number(getRawVal('marks', 11)) || 1,
+      negative: Number(getRawVal('negative', 12)) || 0,
+      explanation: getText('explanation', 13),
+      type: rawType,
+      explain_on: getText('explain_on', 15, true).toLowerCase(),
+      prep_seconds: prepRaw !== undefined && prepRaw !== null && String(prepRaw).trim() !== '' ? Number(prepRaw) : 30,
+      speak_seconds: speakRaw !== undefined && speakRaw !== null && String(speakRaw).trim() !== '' ? Number(speakRaw) : 120,
+      key_points: parsedKeyPoints
+    };
 
     const parseResult = ExcelQuestionRowSchema.safeParse(rawRow);
     if (!parseResult.success) {
@@ -106,7 +186,12 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
       { header: 'correct', key: 'correct', width: 12 },
       { header: 'marks', key: 'marks', width: 10 },
       { header: 'negative', key: 'negative', width: 10 },
-      { header: 'explanation', key: 'explanation', width: 35 }
+      { header: 'explanation', key: 'explanation', width: 35 },
+      { header: 'type', key: 'type', width: 16 },
+      { header: 'explain_on', key: 'explain_on', width: 12 },
+      { header: 'prep_seconds', key: 'prep_seconds', width: 14 },
+      { header: 'speak_seconds', key: 'speak_seconds', width: 14 },
+      { header: 'key_points', key: 'key_points', width: 50 }
     ];
 
     sheet1.getRow(1).font = { bold: true };
@@ -124,7 +209,12 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
       correct: 'B',
       marks: 1,
       negative: 0,
-      explanation: 'Slicing from index 1 to 4 extracts items at indices 1, 2, and 3.'
+      explanation: 'Slicing from index 1 to 4 extracts items at indices 1, 2, and 3.',
+      type: 'mcq',
+      explain_on: '',
+      prep_seconds: 30,
+      speak_seconds: 120,
+      key_points: ''
     });
 
     sheet1.addRow({
@@ -140,17 +230,51 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
       correct: 'A',
       marks: 2,
       negative: 0.5,
-      explanation: '0! and 1! are both 1, serving as base cases.'
+      explanation: '0! and 1! are both 1, serving as base cases.',
+      type: 'mcq',
+      explain_on: '',
+      prep_seconds: 30,
+      speak_seconds: 120,
+      key_points: ''
+    });
+
+    sheet1.addRow({
+      topic: 'Stacks',
+      subtopic: 'Basics',
+      question: 'Explain how a stack works and give a real-world example.',
+      code: '',
+      code_lang: 'python',
+      option_a: '',
+      option_b: '',
+      option_c: '',
+      option_d: '',
+      correct: '',
+      marks: 4,
+      negative: 0,
+      explanation: '',
+      type: 'speak',
+      explain_on: '',
+      prep_seconds: 30,
+      speak_seconds: 120,
+      key_points: 'Last In First Out principle:2 | push and pop operations:1 | valid example:1'
     });
 
     for (let r = 2; r <= 500; r++) {
       sheet1.getCell(`J${r}`).dataValidation = {
         type: 'list',
-        allowBlank: false,
+        allowBlank: true,
         formulae: ['"A,B,C,D"'],
         showErrorMessage: true,
         errorTitle: 'Invalid Option',
-        error: 'Must be A, B, C, or D'
+        error: 'Must be A, B, C, or D (leave blank for speak)'
+      };
+      sheet1.getCell(`N${r}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ['"mcq,speak,choose_explain"'],
+        showErrorMessage: true,
+        errorTitle: 'Invalid Type',
+        error: 'Must be mcq, speak, or choose_explain'
       };
     }
 
@@ -171,6 +295,11 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
     sheet2.addRow({ col: 'marks', req: 'NO', desc: 'Score if correct (default 1).' });
     sheet2.addRow({ col: 'negative', req: 'NO', desc: 'Penalty if wrong (default 0).' });
     sheet2.addRow({ col: 'explanation', req: 'NO', desc: 'Explanation shown in student review PDF.' });
+    sheet2.addRow({ col: 'type', req: 'NO', desc: 'Question type: mcq (default), speak, or choose_explain.' });
+    sheet2.addRow({ col: 'explain_on', req: 'choose_explain', desc: 'Original option key (A/B/C/D) that opens the speaking panel.' });
+    sheet2.addRow({ col: 'prep_seconds', req: 'NO', desc: 'Preparation timer before speaking (default 30).' });
+    sheet2.addRow({ col: 'speak_seconds', req: 'NO', desc: 'Speaking timer duration (default 120).' });
+    sheet2.addRow({ col: 'key_points', req: 'speak/choose_explain', desc: 'Format: "point:marks | point:marks". Required for speaking questions.' });
 
     reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     reply.header('Content-Disposition', 'attachment; filename="Elite_Questions_Template.xlsx"');
@@ -212,11 +341,16 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
       bodyMd: r.question,
       codeSnippet: r.code || null,
       codeLang: r.code_lang || 'python',
-      optionA: r.option_a,
-      optionB: r.option_b,
-      optionC: r.option_c,
-      optionD: r.option_d,
-      correct: r.correct,
+      type: r.type || 'mcq',
+      explainOn: r.type === 'choose_explain' && r.explain_on ? r.explain_on : null,
+      prepSeconds: r.prep_seconds ?? 30,
+      speakSeconds: r.speak_seconds ?? 120,
+      keyPoints: r.key_points && r.key_points.length > 0 ? r.key_points : null,
+      optionA: r.type === 'speak' ? null : (r.option_a || null),
+      optionB: r.type === 'speak' ? null : (r.option_b || null),
+      optionC: r.type === 'speak' ? null : (r.option_c || null),
+      optionD: r.type === 'speak' ? null : (r.option_d || null),
+      correct: r.type === 'speak' ? null : (r.correct || null),
       marks: String(r.marks),
       negative: String(r.negative),
       explanationMd: r.explanation || null
