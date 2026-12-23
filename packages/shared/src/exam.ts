@@ -73,7 +73,8 @@ export const StudentHomeResponseSchema = z.object({
     durationMinutes: z.number(),
     canEnter: z.boolean(),
     reason: z.string().optional(),
-    remainingSeconds: z.number().optional()
+    remainingSeconds: z.number().optional(),
+    hasSpeaking: z.boolean().optional()
   }).optional(),
   attemptId: z.string().optional(),
   alreadySubmitted: z.boolean().optional()
@@ -83,6 +84,10 @@ export type StudentHomeResponse = z.infer<typeof StudentHomeResponseSchema>;
 export interface StudentQuestionItem {
   index: number;
   qid: string;
+  type?: 'mcq' | 'speak' | 'choose_explain';
+  explainOn?: string | null;
+  prepSeconds?: number;
+  speakSeconds?: number;
   groupId?: string | null;
   paragraph?: string | null;
   concept?: string | null;
@@ -92,6 +97,14 @@ export interface StudentQuestionItem {
   options: { key: string; text: string }[];
 }
 
+export interface StudentSpokenAnswerItem {
+  transcript: string;
+  audioKey?: string | null;
+  durationMs?: number | null;
+  sttError?: string | null;
+  savedAt?: string;
+}
+
 export interface StudentAttemptResponse {
   serverTime: string;
   deadlineAt: string;
@@ -99,6 +112,8 @@ export interface StudentAttemptResponse {
   status: AttemptStatus;
   questions: StudentQuestionItem[];
   answers: Record<string, string | null>;
+  spokenAnswers?: Record<string, StudentSpokenAnswerItem>;
+  hasSpeaking?: boolean;
   tabSwitches?: number;
   securityViolations?: number;
   requireSafeBrowser?: boolean;

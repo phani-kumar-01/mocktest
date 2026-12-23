@@ -593,7 +593,7 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
       const chosen = ansMap.get(item.qid) || null;
       if (chosen) answeredCount++;
 
-      const isCorrect = q && chosen ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
+      const isCorrect = q && chosen && q.correct ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
       if (chosen) {
         if (isCorrect) correctCount++;
         else wrongCount++;

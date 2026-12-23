@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { api } from './lib/api.js';
-import { StudentQuestionItem } from '@elite/shared';
+import { StudentQuestionItem, StudentSpokenAnswerItem } from '@elite/shared';
+import {
+  savePendingSpoken,
+  removePendingSpoken,
+  listPendingSpoken,
+  uploadSpokenItem
+} from './lib/spokenQueue.js';
 
 export interface QueueItem {
   qid: string;
@@ -37,6 +43,8 @@ interface StudentExamStore {
   questions: StudentQuestionItem[];
   currentIndex: number;
   answers: Record<string, string | null>;
+  spokenAnswers: Record<string, StudentSpokenAnswerItem>;
+  pendingSpokenQids: string[];
   marked: Set<string>;
   deadlineAt: Date | null;
   remainingSeconds: number;
@@ -54,6 +62,7 @@ interface StudentExamStore {
     status: string;
     questions: StudentQuestionItem[];
     answers: Record<string, string | null>;
+    spokenAnswers?: Record<string, StudentSpokenAnswerItem>;
     deadlineAt: string;
     serverTime: string;
     securityViolations?: number;
@@ -64,6 +73,16 @@ interface StudentExamStore {
   prevQuestion: () => void;
   toggleMarked: (qid: string) => void;
   selectOption: (qid: string, key: string | null) => Promise<void>;
+  saveSpokenAnswer: (params: {
+    qid: string;
+    transcript: string;
+    durationMs: number;
+    sttError: string | null;
+    audioBlob: Blob | null;
+    audioMime: string | null;
+  }) => Promise<void>;
+  retrySpokenUpload: (qid: string) => Promise<void>;
+  flushSpokenQueue: () => Promise<void>;
   flushQueue: () => Promise<void>;
   tickTimer: () => void;
   submitExam: () => Promise<void>;
@@ -82,6 +101,8 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   questions: [],
   currentIndex: 0,
   answers: {},
+  spokenAnswers: {},
+  pendingSpokenQids: [],
   marked: new Set<string>(),
   deadlineAt: null,
   remainingSeconds: 0,
@@ -118,6 +139,8 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       questions: data.questions,
       currentIndex: 0,
       answers: mergedAnswers,
+      spokenAnswers: data.spokenAnswers || {},
+      pendingSpokenQids: [],
       deadlineAt,
       serverOffsetMs,
       remainingSeconds: diffSecs,
@@ -129,6 +152,7 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
     if (localQueue.length > 0) {
       get().flushQueue();
     }
+    get().flushSpokenQueue();
   },
 
   setCurrentIndex: (idx) => set({ currentIndex: idx }),
@@ -225,12 +249,131 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
     }
   },
 
+  saveSpokenAnswer: async ({ qid, transcript, durationMs, sttError, audioBlob, audioMime }) => {
+    const { attemptId, spokenAnswers, pendingSpokenQids } = get();
+    if (!attemptId) return;
+
+    const localRecord: StudentSpokenAnswerItem = {
+      transcript,
+      durationMs,
+      sttError,
+      savedAt: new Date().toISOString()
+    };
+
+    set({
+      spokenAnswers: { ...spokenAnswers, [qid]: localRecord },
+      pendingSpokenQids: Array.from(new Set([...pendingSpokenQids, qid])),
+      saveStatus: 'saving'
+    });
+
+    await savePendingSpoken({
+      attemptId,
+      qid,
+      transcript,
+      durationMs,
+      sttError,
+      audioBlob,
+      audioMime,
+      savedAt: Date.now()
+    }).catch(() => {});
+
+    try {
+      const res = await uploadSpokenItem({ attemptId, qid, transcript, durationMs, sttError, audioBlob, audioMime });
+      await removePendingSpoken(attemptId, qid);
+      const remaining = get().pendingSpokenQids.filter(id => id !== qid);
+      set({
+        pendingSpokenQids: remaining,
+        spokenAnswers: {
+          ...get().spokenAnswers,
+          [qid]: {
+            ...localRecord,
+            audioKey: res.audioKey ?? null,
+            savedAt: res.savedAt ?? localRecord.savedAt
+          }
+        },
+        saveStatus: remaining.length === 0 && get().retryQueue.length === 0 ? 'saved' : 'saving',
+        remainingSeconds: res.remainingSeconds != null ? res.remainingSeconds : get().remainingSeconds
+      });
+    } catch {
+      set({ saveStatus: 'offline' });
+    }
+  },
+
+  retrySpokenUpload: async (qid) => {
+    const { attemptId } = get();
+    if (!attemptId) return;
+    const items = await listPendingSpoken(attemptId);
+    const target = items.find(i => i.qid === qid);
+    if (!target) return;
+    set({ saveStatus: 'saving' });
+    try {
+      const res = await uploadSpokenItem(target);
+      await removePendingSpoken(attemptId, qid);
+      const remaining = get().pendingSpokenQids.filter(id => id !== qid);
+      set({
+        pendingSpokenQids: remaining,
+        spokenAnswers: {
+          ...get().spokenAnswers,
+          [qid]: {
+            transcript: target.transcript,
+            durationMs: target.durationMs,
+            sttError: target.sttError,
+            audioKey: res.audioKey ?? null,
+            savedAt: res.savedAt
+          }
+        },
+        saveStatus: remaining.length === 0 && get().retryQueue.length === 0 ? 'saved' : 'offline'
+      });
+    } catch {
+      set({ saveStatus: 'offline' });
+    }
+  },
+
+  flushSpokenQueue: async () => {
+    const { attemptId } = get();
+    if (!attemptId) return;
+    const items = await listPendingSpoken(attemptId);
+    if (items.length === 0) return;
+
+    set({
+      pendingSpokenQids: Array.from(new Set([...get().pendingSpokenQids, ...items.map(i => i.qid)]))
+    });
+
+    for (const item of items) {
+      try {
+        const res = await uploadSpokenItem(item);
+        await removePendingSpoken(attemptId, item.qid);
+        set({
+          pendingSpokenQids: get().pendingSpokenQids.filter(id => id !== item.qid),
+          spokenAnswers: {
+            ...get().spokenAnswers,
+            [item.qid]: {
+              transcript: item.transcript,
+              durationMs: item.durationMs,
+              sttError: item.sttError,
+              audioKey: res.audioKey ?? null,
+              savedAt: res.savedAt
+            }
+          }
+        });
+      } catch {
+        set({ saveStatus: 'offline' });
+        return;
+      }
+    }
+
+    if (get().pendingSpokenQids.length === 0 && get().retryQueue.length === 0) {
+      set({ saveStatus: 'saved' });
+    }
+  },
+
   submitExam: async () => {
-    const { attemptId, status, flushQueue } = get();
+    const { attemptId, status, flushQueue, flushSpokenQueue } = get();
     if (!attemptId || status === 'submitted' || status === 'auto_submitted') return;
     set({ status: 'submitting' });
     try {
       await flushQueue();
+      await flushSpokenQueue();
       await api.post(`/student/attempts/${attemptId}/submit`);
       set({ status: 'submitted' });
       clearQueue(attemptId);
@@ -301,6 +444,8 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       questions: [],
       currentIndex: 0,
       answers: {},
+      spokenAnswers: {},
+      pendingSpokenQids: [],
       marked: new Set(),
       deadlineAt: null,
       remainingSeconds: 0,

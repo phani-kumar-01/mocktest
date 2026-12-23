@@ -8,7 +8,7 @@ interface ModalProps {
 }
 
 export default function SubmitModal({ isOpen, onClose, onConfirm }: ModalProps) {
-  const { questions, answers, marked } = useStudentExamStore();
+  const { questions, answers, spokenAnswers, pendingSpokenQids, retryQueue, marked } = useStudentExamStore();
   const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -16,8 +16,13 @@ export default function SubmitModal({ isOpen, onClose, onConfirm }: ModalProps) 
   const total = questions.length;
   let answered = 0;
   for (const q of questions) {
-    if (answers[q.qid] != null) answered++;
+    if (q.type === 'speak') {
+      if (spokenAnswers[q.qid]) answered++;
+    } else if (answers[q.qid] != null) {
+      answered++;
+    }
   }
+  const unsentCount = retryQueue.length + pendingSpokenQids.length;
   const unanswered = total - answered;
   const markedCount = marked.size;
 
@@ -38,6 +43,12 @@ export default function SubmitModal({ isOpen, onClose, onConfirm }: ModalProps) 
           <p className="text-neutral-500 text-sm">
             Are you sure you want to finish and submit your exam? You cannot modify answers after submission.
           </p>
+
+          {unsentCount > 0 && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-lg p-3 text-xs text-left">
+              <strong>Warning:</strong> You have {unsentCount} unsent answer(s) still waiting to upload. Submitting now will retry uploading them first.
+            </div>
+          )}
 
           <div className="grid grid-cols-3 gap-3 py-3 border-y border-red-100 text-center">
             <div className="bg-brand-50 p-3 rounded-lg border border-red-100">

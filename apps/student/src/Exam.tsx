@@ -4,6 +4,8 @@ import remarkGfm from 'remark-gfm';
 import { useStudentExamStore } from './store.js';
 import QuestionPalette from './Palette.js';
 import SubmitModal from './SubmitModal.js';
+import SpeakingPanel from './SpeakingPanel.js';
+import { shouldOpenExplainPanel } from './lib/speech.js';
 import { formatSecondsToTime } from './lib/time.js';
 
 interface ExamProps {
@@ -484,47 +486,59 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
               )}
             </div>
 
-            {/* Options */}
+            {/* Options & Speaking Response */}
             <div className="flex flex-col space-y-3">
-              <div className="text-sm font-bold uppercase text-black mb-1">Select one option:</div>
+              {currentQ.type !== 'speak' && (
+                <>
+                  <div className="text-sm font-bold uppercase text-black mb-1">Select one option:</div>
 
-              {currentQ.options.map((opt, idx) => {
-                const label = ['A', 'B', 'C', 'D'][idx];
-                const isSelected = currentChosen === opt.key;
+                  {currentQ.options.map((opt, idx) => {
+                    const label = ['A', 'B', 'C', 'D'][idx];
+                    const isSelected = currentChosen === opt.key;
 
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => selectOption(currentQ.qid, opt.key)}
-                    className={`w-full text-left p-4 rounded-xl border transition-all flex items-start space-x-4 ${
-                      isSelected
-                        ? 'border-brand-600 bg-brand-50/70 font-medium shadow-sm'
-                        : 'border-red-100 bg-white hover:border-red-300 hover:bg-red-50/40'
-                    }`}
-                  >
-                    <div
-                      className={`w-8 h-8 rounded-full flex items-center justify-center font-semibold text-sm shrink-0 transition-colors border ${
-                        isSelected ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-[#2a2424] border-red-200'
-                      }`}
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => selectOption(currentQ.qid, opt.key)}
+                        className={`w-full text-left p-4 rounded-xl border transition-all flex items-start space-x-4 ${
+                          isSelected
+                            ? 'border-brand-600 bg-brand-50/70 font-medium shadow-sm'
+                            : 'border-red-100 bg-white hover:border-red-300 hover:bg-red-50/40'
+                        }`}
+                      >
+                        <div
+                          className={`w-8 h-8 rounded-full flex items-center justify-center font-semibold text-sm shrink-0 transition-colors border ${
+                            isSelected ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-[#2a2424] border-red-200'
+                          }`}
+                        >
+                          {label}
+                        </div>
+                        <div className="text-[#2a2424] text-base pt-1 leading-relaxed">
+                          {opt.text}
+                        </div>
+                      </button>
+                    );
+                  })}
+
+                  {currentChosen && (
+                    <button
+                      type="button"
+                      onClick={() => selectOption(currentQ.qid, null)}
+                      className="btn-ghost btn-sm self-start mt-1"
                     >
-                      {label}
-                    </div>
-                    <div className="text-[#2a2424] text-base pt-1 leading-relaxed">
-                      {opt.text}
-                    </div>
-                  </button>
-                );
-              })}
+                      Clear Answer
+                    </button>
+                  )}
+                </>
+              )}
 
-              {currentChosen && (
-                <button
-                  type="button"
-                  onClick={() => selectOption(currentQ.qid, null)}
-                  className="btn-ghost btn-sm self-start mt-1"
-                >
-                  Clear Answer
-                </button>
+              {shouldOpenExplainPanel(currentQ.type, currentQ.explainOn, currentChosen) && (
+                <SpeakingPanel
+                  qid={currentQ.qid}
+                  prepSeconds={currentQ.prepSeconds ?? 30}
+                  speakSeconds={currentQ.speakSeconds ?? 120}
+                />
               )}
             </div>
           </div>

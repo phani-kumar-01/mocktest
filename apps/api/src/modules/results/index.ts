@@ -49,14 +49,19 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
   ];
 
   const qOrder = attempt.questionOrder as { qid: string; options: string[] }[];
-  const userAnswers = await db.select().from(schema.answers).where(eq(schema.answers.attemptId, attempt.id));
+  const [userAnswers, spokenRows] = await Promise.all([
+    db.select().from(schema.answers).where(eq(schema.answers.attemptId, attempt.id)),
+    db.select().from(schema.spokenAnswers).where(eq(schema.spokenAnswers.attemptId, attempt.id))
+  ]);
   const ansMap = new Map(userAnswers.map(a => [a.questionId, a.chosen]));
+  const spokenMap = new Map(spokenRows.map(s => [s.questionId, s]));
 
   let correctCount = 0;
   let wrongCount = 0;
   let unansweredCount = 0;
   let rawScore = 0;
   let maxRaw = 0;
+  let hasPendingReview = false;
 
   // Topic counters: topicKey -> { topic, subtopic, correct, total }
   const topicMap = new Map<string, { topic: string; subtopic: string; correct: number; total: number }>();
@@ -67,6 +72,7 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
 
     const marks = Number(q.marks || 1);
     const negative = exam.negativeMarking ? Number(q.negative || 0) : 0;
+    const qType = q.type || 'mcq';
     maxRaw += marks;
 
     const topicKey = `${q.topic}:::${q.subtopic || ''}`;
@@ -76,10 +82,60 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
     const tStat = topicMap.get(topicKey)!;
     tStat.total += 1;
 
+    if (qType === 'speak') {
+      const sp = spokenMap.get(q.id);
+      if (sp && sp.status === 'final' && sp.finalScore != null) {
+        const clamped = Math.max(0, Math.min(marks, Number(sp.finalScore)));
+        rawScore += clamped;
+        if (clamped >= marks * 0.5) {
+          correctCount++;
+          tStat.correct += 1;
+        } else {
+          wrongCount++;
+        }
+      } else {
+        hasPendingReview = true;
+        if (!sp) unansweredCount++;
+      }
+      continue;
+    }
+
     const chosen = ansMap.get(q.id);
+    if (qType === 'choose_explain') {
+      const explainOn = q.explainOn ? q.explainOn.trim().toLowerCase() : null;
+      const choseExplain = Boolean(chosen && explainOn && chosen.toLowerCase() === explainOn);
+
+      if (!chosen) {
+        unansweredCount++;
+      } else if (choseExplain) {
+        const sp = spokenMap.get(q.id);
+        if (sp && sp.status === 'final' && sp.finalScore != null) {
+          const clamped = Math.max(0, Math.min(marks, Number(sp.finalScore)));
+          rawScore += clamped;
+          if (clamped >= marks * 0.5) {
+            correctCount++;
+            tStat.correct += 1;
+          } else {
+            wrongCount++;
+          }
+        } else {
+          hasPendingReview = true;
+        }
+      } else if (q.correct && chosen.toLowerCase() === q.correct.toLowerCase()) {
+        correctCount++;
+        rawScore += marks;
+        tStat.correct += 1;
+      } else {
+        wrongCount++;
+        rawScore -= negative;
+      }
+      continue;
+    }
+
+    // Standard MCQ scoring (identical to original behavior)
     if (!chosen) {
       unansweredCount++;
-    } else if (chosen.toLowerCase() === q.correct.toLowerCase()) {
+    } else if (q.correct && chosen.toLowerCase() === q.correct.toLowerCase()) {
       correctCount++;
       rawScore += marks;
       tStat.correct += 1;
@@ -88,6 +144,8 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
       rawScore -= negative;
     }
   }
+
+  const resultStatus: 'pending_review' | 'final' = hasPendingReview ? 'pending_review' : 'final';
 
   rawScore = Math.max(0, rawScore);
   const examScaled = maxRaw > 0 ? (rawScore / maxRaw) * examMax : 0;
@@ -145,6 +203,7 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
         total: String(total),
         passed,
         gradeLabel,
+        status: resultStatus,
         computedAt: new Date()
       })
       .onConflictDoUpdate({
@@ -160,6 +219,7 @@ export async function computeAttemptResults(attemptId: string): Promise<boolean>
           total: String(total),
           passed,
           gradeLabel,
+          status: resultStatus,
           computedAt: new Date()
         }
       });
@@ -287,7 +347,7 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
     if (!q) continue;
 
     const chosen = ansMap.get(q.id) || null;
-    const isCorrect = chosen ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
+    const isCorrect = chosen && q.correct ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
 
     if (!isCorrect) {
       wrongQuestions.push({
@@ -298,17 +358,17 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
         codeSnippet: q.codeSnippet,
         codeLang: q.codeLang,
         studentAnswer: chosen,
-        correctAnswer: q.correct,
+        correctAnswer: q.correct || '',
         explanationMd: q.explanationMd
       });
     }
 
     const options = item.options.map(optKey => {
       let text = '';
-      if (optKey === 'a') text = q.optionA;
-      if (optKey === 'b') text = q.optionB;
-      if (optKey === 'c') text = q.optionC;
-      if (optKey === 'd') text = q.optionD;
+      if (optKey === 'a') text = q.optionA || '';
+      if (optKey === 'b') text = q.optionB || '';
+      if (optKey === 'c') text = q.optionC || '';
+      if (optKey === 'd') text = q.optionD || '';
       return { key: optKey, text };
     });
 
@@ -326,7 +386,7 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
       codeLang: q.codeLang,
       options,
       studentAnswer: chosen,
-      correctAnswer: q.correct,
+      correctAnswer: q.correct || '',
       isCorrect,
       marksAwarded,
       explanationMd: q.explanationMd

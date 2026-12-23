@@ -16,8 +16,13 @@ import {
   SecurityEventSchema,
   StudentHomeResponse,
   StudentAttemptResponse,
-  StudentQuestionItem
+  StudentQuestionItem,
+  StudentSpokenAnswerItem,
+  MAX_TRANSCRIPT_LENGTH,
+  MAX_AUDIO_BYTES,
+  SPOKEN_UPLOAD_GRACE_MS
 } from '@elite/shared';
+import { uploadObject, isStorageAvailable } from '../../lib/storage.js';
 
 // Short-lived in-memory caches cut thousands of identical DB reads during exam bursts
 // while keeping admin changes (start/stop/extend) visible within ~10s. Disabled in tests.
@@ -199,6 +204,14 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       ? calculateRemainingSeconds(existingAttempt.deadlineAt, now)
       : activeExam.durationMinutes * 60;
 
+    const speakingRows = await db.select({ id: schema.examQuestions.id })
+      .from(schema.examQuestions)
+      .where(and(
+        eq(schema.examQuestions.examId, activeExam.id),
+        inArray(schema.examQuestions.type, ['speak', 'choose_explain'])
+      ))
+      .limit(1);
+
     const resp: StudentHomeResponse = {
       state: 'live',
       exam: {
@@ -207,7 +220,8 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         durationMinutes: activeExam.durationMinutes,
         canEnter: canEnterResult.canEnter,
         reason: canEnterResult.reason,
-        remainingSeconds: remainingSecs
+        remainingSeconds: remainingSecs,
+        hasSpeaking: speakingRows.length > 0
       },
       attemptId: existingAttempt?.id
     };
@@ -357,10 +371,14 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     const qOrder = attempt.questionOrder as { qid: string; options: string[] }[];
     const qids = qOrder.map(q => q.qid);
 
-    // Fetch question bodies, existing answers, and exam config in parallel
-    const [qRows, userAnswers, exam] = await Promise.all([
+    // Fetch question bodies, existing answers, spoken answers, and exam config in parallel
+    const [qRows, userAnswers, userSpokenAnswers, exam] = await Promise.all([
       db.select({
         id: schema.examQuestions.id,
+        type: schema.examQuestions.type,
+        explainOn: schema.examQuestions.explainOn,
+        prepSeconds: schema.examQuestions.prepSeconds,
+        speakSeconds: schema.examQuestions.speakSeconds,
         groupId: schema.examQuestions.groupId,
         paragraph: schema.examQuestions.paragraph,
         concept: schema.examQuestions.concept,
@@ -376,14 +394,28 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         .from(schema.examQuestions)
         .where(inArray(schema.examQuestions.id, qids)),
       db.select().from(schema.answers).where(eq(schema.answers.attemptId, id)),
+      db.select({
+        questionId: schema.spokenAnswers.questionId,
+        transcript: schema.spokenAnswers.transcript,
+        audioKey: schema.spokenAnswers.audioKey,
+        durationMs: schema.spokenAnswers.durationMs,
+        sttError: schema.spokenAnswers.sttError,
+        savedAt: schema.spokenAnswers.savedAt
+      }).from(schema.spokenAnswers).where(eq(schema.spokenAnswers.attemptId, id)),
       getExamCached(attempt.examId)
     ]);
 
     const qMap = new Map(qRows.map(q => [q.id, q]));
 
-    // Build stripped question items
+    // Build stripped question items (NEVER includes correct, keyPoints, topic, or subtopic)
+    let hasSpeaking = false;
     const questions: StudentQuestionItem[] = qOrder.map((item, index) => {
       const q = qMap.get(item.qid);
+      const qType = (q?.type || 'mcq') as 'mcq' | 'speak' | 'choose_explain';
+      if (qType === 'speak' || qType === 'choose_explain') {
+        hasSpeaking = true;
+      }
+
       const optionTexts: Record<string, string> = {
         a: q?.optionA || '',
         b: q?.optionB || '',
@@ -391,15 +423,21 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         d: q?.optionD || ''
       };
 
-      // item.options has shuffled original keys, e.g. ['c', 'a', 'd', 'b']
-      const options = item.options.map(key => ({
-        key,
-        text: optionTexts[key] || ''
-      }));
+      // speak-only questions have no options; item.options has shuffled original keys for mcq/choose_explain
+      const options = qType === 'speak'
+        ? []
+        : item.options.map(key => ({
+            key,
+            text: optionTexts[key] || ''
+          }));
 
       return {
         index: index + 1,
         qid: item.qid,
+        type: qType,
+        explainOn: qType === 'choose_explain' ? (q?.explainOn ? q.explainOn.trim().toLowerCase() : null) : null,
+        prepSeconds: q?.prepSeconds ?? 30,
+        speakSeconds: q?.speakSeconds ?? 120,
         groupId: q?.groupId || null,
         paragraph: q?.paragraph || null,
         concept: q?.concept || null,
@@ -415,6 +453,17 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       answersMap[ans.questionId] = ans.chosen;
     }
 
+    const spokenAnswersMap: Record<string, StudentSpokenAnswerItem> = {};
+    for (const sp of userSpokenAnswers) {
+      spokenAnswersMap[sp.questionId] = {
+        transcript: sp.transcript || '',
+        audioKey: sp.audioKey,
+        durationMs: sp.durationMs,
+        sttError: sp.sttError,
+        savedAt: sp.savedAt ? sp.savedAt.toISOString() : undefined
+      };
+    }
+
     const response: StudentAttemptResponse = {
       serverTime: now.toISOString(),
       deadlineAt: attempt.deadlineAt.toISOString(),
@@ -422,6 +471,8 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       status: attempt.status as any,
       questions,
       answers: answersMap,
+      spokenAnswers: spokenAnswersMap,
+      hasSpeaking,
       tabSwitches: attempt.tabSwitches || 0,
       securityViolations: attempt.securityViolations || 0,
       requireSafeBrowser: exam?.requireSafeBrowser !== false
@@ -499,6 +550,161 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     });
 
     return reply.send({ saved: true, remainingSeconds: savedRemainingSeconds });
+  });
+
+  // 4b. PUT /api/student/attempts/:id/spoken/:qid
+  fastify.put('/attempts/:id/spoken/:qid', async (request, reply) => {
+    const { id, qid } = request.params as { id: string; qid: string };
+    const student = request.sessionUser!;
+    const now = new Date();
+
+    const [attempt] = await db.select().from(schema.attempts)
+      .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+      .limit(1);
+
+    if (!attempt) {
+      throw new AppError(404, 'NOT_FOUND', 'Attempt not found');
+    }
+
+    if (attempt.status !== 'in_progress') {
+      throw new AppError(409, 'ATTEMPT_NOT_IN_PROGRESS', 'Exam attempt is already submitted');
+    }
+
+    const qOrder = (attempt.questionOrder as { qid: string }[]) || [];
+    if (!qOrder.some(item => item.qid === qid)) {
+      throw new AppError(403, 'INVALID_QUESTION', 'Question is not assigned to this attempt');
+    }
+
+    if (now.getTime() > attempt.deadlineAt.getTime() + SPOKEN_UPLOAD_GRACE_MS) {
+      throw new AppError(403, 'DEADLINE_EXPIRED', 'Deadline and upload grace period have expired');
+    }
+
+    let transcript = '';
+    let durationMs: number | null = null;
+    let sttError: string | null = null;
+    let audioBuffer: Buffer | null = null;
+    let audioMime = 'audio/webm';
+
+    if (request.isMultipart()) {
+      const parts = request.parts();
+      for await (const part of parts) {
+        if (part.type === 'file') {
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          for await (const chunk of part.file) {
+            totalBytes += chunk.length;
+            if (totalBytes > MAX_AUDIO_BYTES) {
+              throw new AppError(413, 'AUDIO_TOO_LARGE', `Audio file exceeds ${MAX_AUDIO_BYTES / (1024 * 1024)} MB limit`);
+            }
+            chunks.push(chunk);
+          }
+          if (part.file.truncated) {
+            throw new AppError(413, 'AUDIO_TOO_LARGE', `Audio file exceeds ${MAX_AUDIO_BYTES / (1024 * 1024)} MB limit`);
+          }
+          audioBuffer = Buffer.concat(chunks);
+          audioMime = part.mimetype || 'audio/webm';
+        } else {
+          const val = String(part.value ?? '');
+          if (part.fieldname === 'transcript') transcript = val;
+          else if (part.fieldname === 'durationMs') {
+            const parsed = Number(val);
+            durationMs = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : null;
+          } else if (part.fieldname === 'sttError') {
+            sttError = val.trim() || null;
+          }
+        }
+      }
+    } else {
+      const body = (request.body as any) || {};
+      transcript = typeof body.transcript === 'string' ? body.transcript : '';
+      if (body.durationMs != null) {
+        const parsed = Number(body.durationMs);
+        durationMs = Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : null;
+      }
+      sttError = typeof body.sttError === 'string' && body.sttError.trim() ? body.sttError.trim() : null;
+    }
+
+    if (transcript.length > MAX_TRANSCRIPT_LENGTH) {
+      throw new AppError(400, 'TRANSCRIPT_TOO_LONG', `Transcript exceeds ${MAX_TRANSCRIPT_LENGTH} characters`);
+    }
+
+    let audioKey: string | null = null;
+    if (audioBuffer && audioBuffer.length > 0) {
+      const ext = audioMime.includes('mp4') ? 'mp4' : audioMime.includes('ogg') ? 'ogg' : 'webm';
+      const candidateKey = `spoken/${id}/${qid}.${ext}`;
+      if (isStorageAvailable) {
+        await uploadObject(candidateKey, audioBuffer, audioMime);
+        audioKey = candidateKey;
+      } else {
+        audioKey = null;
+      }
+    }
+
+    const saved = await db.transaction(async (tx) => {
+      const [locked] = await tx.select({
+        status: schema.attempts.status,
+        deadlineAt: schema.attempts.deadlineAt
+      })
+        .from(schema.attempts)
+        .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+        .for('update');
+
+      if (!locked) {
+        throw new AppError(404, 'NOT_FOUND', 'Attempt not found');
+      }
+      if (locked.status !== 'in_progress') {
+        throw new AppError(409, 'ATTEMPT_NOT_IN_PROGRESS', 'Exam attempt is already submitted');
+      }
+      if (now.getTime() > locked.deadlineAt.getTime() + SPOKEN_UPLOAD_GRACE_MS) {
+        throw new AppError(403, 'DEADLINE_EXPIRED', 'Deadline and upload grace period have expired');
+      }
+
+      const [existingSpoken] = await tx.select({
+        audioKey: schema.spokenAnswers.audioKey
+      })
+        .from(schema.spokenAnswers)
+        .where(and(
+          eq(schema.spokenAnswers.attemptId, id),
+          eq(schema.spokenAnswers.questionId, qid)
+        ))
+        .limit(1);
+
+      const finalAudioKey = audioKey ?? existingSpoken?.audioKey ?? null;
+
+      await tx.insert(schema.spokenAnswers)
+        .values({
+          attemptId: id,
+          questionId: qid,
+          transcript,
+          audioKey: finalAudioKey,
+          durationMs,
+          sttError,
+          status: 'pending',
+          savedAt: now
+        })
+        .onConflictDoUpdate({
+          target: [schema.spokenAnswers.attemptId, schema.spokenAnswers.questionId],
+          set: {
+            transcript,
+            audioKey: finalAudioKey,
+            durationMs,
+            sttError,
+            savedAt: now
+          }
+        });
+
+      return {
+        audioKey: finalAudioKey,
+        remainingSeconds: calculateRemainingSeconds(locked.deadlineAt, now)
+      };
+    });
+
+    return reply.send({
+      saved: true,
+      audioKey: saved.audioKey,
+      savedAt: now.toISOString(),
+      remainingSeconds: saved.remainingSeconds
+    });
   });
 
   // 5. POST /api/student/attempts/:id/submit

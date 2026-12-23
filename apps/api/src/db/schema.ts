@@ -99,11 +99,16 @@ export const examQuestions = pgTable('exam_questions', {
   bodyMd: text('body_md').notNull(),
   codeSnippet: text('code_snippet'),
   codeLang: text('code_lang').default('python'),
-  optionA: text('option_a').notNull(),
-  optionB: text('option_b').notNull(),
-  optionC: text('option_c').notNull(),
-  optionD: text('option_d').notNull(),
-  correct: text('correct').notNull(), // 'a'|'b'|'c'|'d'
+  type: text('type').notNull().default('mcq'), // 'mcq'|'speak'|'choose_explain'
+  explainOn: text('explain_on'), // 'a'|'b'|'c'|'d'|null
+  prepSeconds: integer('prep_seconds').default(30),
+  speakSeconds: integer('speak_seconds').default(120),
+  keyPoints: jsonb('key_points'), // [{ text: string, marks: number }]
+  optionA: text('option_a'),
+  optionB: text('option_b'),
+  optionC: text('option_c'),
+  optionD: text('option_d'),
+  correct: text('correct'), // 'a'|'b'|'c'|'d'|null
   marks: numeric('marks').default('1'),
   negative: numeric('negative').default('0'),
   explanationMd: text('explanation_md'),
@@ -142,6 +147,29 @@ export const answers = pgTable('answers', {
   pk: primaryKey({ columns: [table.attemptId, table.questionId] })
 }));
 
+export const spokenAnswers = pgTable('spoken_answers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  attemptId: uuid('attempt_id').notNull().references(() => attempts.id, { onDelete: 'cascade' }),
+  questionId: uuid('question_id').notNull().references(() => examQuestions.id, { onDelete: 'cascade' }),
+  transcript: text('transcript').default(''),
+  audioKey: text('audio_key'),
+  durationMs: integer('duration_ms'),
+  sttError: text('stt_error'),
+  status: text('status').notNull().default('pending'), // 'pending'|'processing'|'review'|'final'|'failed'
+  tries: integer('tries').notNull().default(0),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  pointResults: jsonb('point_results'),
+  suggestedScore: numeric('suggested_score'),
+  finalScore: numeric('final_score'),
+  reviewedBy: text('reviewed_by'),
+  reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  savedAt: timestamp('saved_at', { withTimezone: true }).defaultNow()
+}, (table) => ({
+  attemptQuestionUnique: unique().on(table.attemptId, table.questionId),
+  statusIdx: index('spoken_answers_status_idx').on(table.status),
+  attemptIdx: index('spoken_answers_attempt_id_idx').on(table.attemptId)
+}));
+
 export const results = pgTable('results', {
   attemptId: uuid('attempt_id').primaryKey().references(() => attempts.id, { onDelete: 'cascade' }),
   examId: uuid('exam_id').notNull().references(() => exams.id, { onDelete: 'cascade' }),
@@ -156,6 +184,7 @@ export const results = pgTable('results', {
   total: numeric('total'),
   passed: boolean('passed'),
   gradeLabel: text('grade_label'),
+  status: text('status').notNull().default('final'), // 'pending_review'|'final'
   computedAt: timestamp('computed_at', { withTimezone: true }).defaultNow()
 });
 

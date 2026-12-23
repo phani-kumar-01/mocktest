@@ -3,6 +3,22 @@ import { z } from 'zod';
 export const OptionKeySchema = z.enum(['a', 'b', 'c', 'd']);
 export type OptionKey = z.infer<typeof OptionKeySchema>;
 
+export const QuestionTypeSchema = z.enum(['mcq', 'speak', 'choose_explain']);
+export type QuestionType = z.infer<typeof QuestionTypeSchema>;
+
+export const KeyPointSchema = z.object({
+  text: z.string().min(1, 'Key point text is required'),
+  marks: z.coerce.number().positive('Key point marks must be positive')
+});
+export type KeyPoint = z.infer<typeof KeyPointSchema>;
+
+export const SpokenAnswerStatusSchema = z.enum(['pending', 'processing', 'review', 'final', 'failed']);
+export type SpokenAnswerStatus = z.infer<typeof SpokenAnswerStatusSchema>;
+
+export const MAX_TRANSCRIPT_LENGTH = 10_000;
+export const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB
+export const SPOKEN_UPLOAD_GRACE_MS = 30_000; // 30 seconds grace after deadline
+
 export const ExcelQuestionRowSchema = z.object({
   topic: z.string().min(1, 'Topic is required'),
   subtopic: z.string().optional().default(''),

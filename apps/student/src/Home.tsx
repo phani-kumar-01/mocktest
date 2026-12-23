@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './lib/api.js';
 import { StudentHomeResponse } from '@elite/shared';
+import MicCheck from './MicCheck.js';
 
 interface HomeProps {
   user: { name: string; rollNo?: string };
@@ -12,6 +13,8 @@ interface HomeProps {
 export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const [pendingStart, setPendingStart] = useState<{ examId: string; title?: string } | null>(null);
+  const [micChecked, setMicChecked] = useState(false);
 
   // Poll /student/home every 5 seconds
   const { data: homeState, isLoading } = useQuery<StudentHomeResponse>({
@@ -27,7 +30,11 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
     staleTime: 60000
   });
 
-  const handleStartExam = async (examId: string, title?: string) => {
+  const handleStartExam = async (examId: string, title?: string, bypassMicCheck = false) => {
+    if (homeState?.exam?.hasSpeaking && !micChecked && !bypassMicCheck) {
+      setPendingStart({ examId, title });
+      return;
+    }
     setStarting(true);
     setStartError(null);
 
@@ -96,7 +103,17 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
 
       {/* Main Content Area */}
       <main className="flex-1 flex items-center justify-center p-6">
-        {isLoading ? (
+        {pendingStart ? (
+          <MicCheck
+            onCancel={() => setPendingStart(null)}
+            onReady={() => {
+              const target = pendingStart;
+              setMicChecked(true);
+              setPendingStart(null);
+              handleStartExam(target.examId, target.title, true);
+            }}
+          />
+        ) : isLoading ? (
           <div className="text-neutral-500 font-medium text-sm">Checking exam server status...</div>
         ) : homeState?.state === 'live' && homeState.exam ? (
           <div className="bg-white max-w-lg w-full rounded-xl border border-red-100 p-8 text-center space-y-6 shadow-sm">

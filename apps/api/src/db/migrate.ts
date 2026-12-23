@@ -125,11 +125,16 @@ CREATE TABLE IF NOT EXISTS exam_questions (
   body_md text NOT NULL,
   code_snippet text,
   code_lang text DEFAULT 'python',
-  option_a text NOT NULL,
-  option_b text NOT NULL,
-  option_c text NOT NULL,
-  option_d text NOT NULL,
-  correct char(1) NOT NULL CHECK (correct IN ('a','b','c','d')),
+  type text NOT NULL DEFAULT 'mcq' CHECK (type IN ('mcq','speak','choose_explain')),
+  explain_on char(1) CHECK (explain_on IN ('a','b','c','d')),
+  prep_seconds int DEFAULT 30,
+  speak_seconds int DEFAULT 120,
+  key_points jsonb,
+  option_a text,
+  option_b text,
+  option_c text,
+  option_d text,
+  correct char(1) CHECK (correct IN ('a','b','c','d')),
   marks numeric DEFAULT 1,
   negative numeric DEFAULT 0,
   explanation_md text,
@@ -165,6 +170,28 @@ CREATE TABLE IF NOT EXISTS answers (
   PRIMARY KEY (attempt_id, question_id)
 );
 
+CREATE TABLE IF NOT EXISTS spoken_answers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  attempt_id uuid NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+  question_id uuid NOT NULL REFERENCES exam_questions(id) ON DELETE CASCADE,
+  transcript text DEFAULT '',
+  audio_key text,
+  duration_ms int,
+  stt_error text,
+  status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','review','final','failed')),
+  tries int NOT NULL DEFAULT 0,
+  locked_at timestamptz,
+  point_results jsonb,
+  suggested_score numeric,
+  final_score numeric,
+  reviewed_by text,
+  reviewed_at timestamptz,
+  saved_at timestamptz DEFAULT now(),
+  UNIQUE (attempt_id, question_id)
+);
+CREATE INDEX IF NOT EXISTS spoken_answers_status_idx ON spoken_answers (status);
+CREATE INDEX IF NOT EXISTS spoken_answers_attempt_id_idx ON spoken_answers (attempt_id);
+
 CREATE TABLE IF NOT EXISTS results (
   attempt_id uuid PRIMARY KEY REFERENCES attempts(id) ON DELETE CASCADE,
   exam_id uuid NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
@@ -173,6 +200,7 @@ CREATE TABLE IF NOT EXISTS results (
   raw_score numeric, max_raw numeric,
   exam_scaled numeric, assignment_marks numeric, total numeric,
   passed boolean, grade_label text,
+  status text NOT NULL DEFAULT 'final' CHECK (status IN ('pending_review','final')),
   computed_at timestamptz DEFAULT now()
 );
 
@@ -212,6 +240,19 @@ ALTER TABLE exams ADD COLUMN IF NOT EXISTS source_filename text;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS is_safe_browser boolean DEFAULT true;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS security_violations integer DEFAULT 0;
 ALTER TABLE attempts ADD COLUMN IF NOT EXISTS client_meta jsonb;
+
+-- Speaking exams idempotent column additions & NOT NULL relaxations
+ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS type text NOT NULL DEFAULT 'mcq';
+ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS explain_on char(1);
+ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS prep_seconds int DEFAULT 30;
+ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS speak_seconds int DEFAULT 120;
+ALTER TABLE exam_questions ADD COLUMN IF NOT EXISTS key_points jsonb;
+ALTER TABLE exam_questions ALTER COLUMN option_a DROP NOT NULL;
+ALTER TABLE exam_questions ALTER COLUMN option_b DROP NOT NULL;
+ALTER TABLE exam_questions ALTER COLUMN option_c DROP NOT NULL;
+ALTER TABLE exam_questions ALTER COLUMN option_d DROP NOT NULL;
+ALTER TABLE exam_questions ALTER COLUMN correct DROP NOT NULL;
+ALTER TABLE results ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'final';
 `;
 
 export async function migrate() {
