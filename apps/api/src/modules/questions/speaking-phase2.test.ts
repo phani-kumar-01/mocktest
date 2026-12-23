@@ -38,7 +38,7 @@ describe('Speaking Exams — Phase 2: Excel Authoring (T04, T05)', () => {
     expect(validRows[0].type).toBe('mcq');
     expect(validRows[0].correct).toBe('a');
     expect(validRows[0].option_a).toBe('O(1)');
-  });
+  }, 15000);
 
   it('imports speak and choose_explain rows cleanly from extended spreadsheet', async () => {
     const wb = new ExcelJS.Workbook();

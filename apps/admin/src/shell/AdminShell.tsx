@@ -52,6 +52,17 @@ const navItems = [
     )
   },
   {
+    to: '/admin/speaking',
+    label: 'Speaking Review',
+    icon: (
+      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+        <line x1="12" y1="19" x2="12" y2="22" />
+      </svg>
+    )
+  },
+  {
     to: '/admin/mail',
     label: 'Reports & Mail',
     icon: (

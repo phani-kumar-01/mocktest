@@ -120,3 +120,30 @@ pnpm build
 ## Operational Documentation
 
 Refer to [`docs/runbook.md`](docs/runbook.md) for the complete exam-day checklist, proctor procedures, and troubleshooting guidelines.
+
+---
+
+## Speaking Exams Setup
+
+Speaking exams support `mcq`, `speak`, and `choose_explain` questions with browser speech-to-text (`SpeechRecognition` / `webkitSpeechRecognition`, language `en-IN`), parallel `MediaRecorder` audio backup (uploaded to Neon Object Storage), post-exam semantic scoring via `@huggingface/transformers@4.3.2` (`Xenova/all-MiniLM-L6-v2`, `dtype: 'q8'`), and mandatory teacher review before publishing/emailing results.
+
+### Environment Variables (Optional Tuning)
+- `SPEAKING_COVERED_THRESHOLD` (default `0.65`) — similarity cut-off for full marks
+- `SPEAKING_PARTIAL_THRESHOLD` (default `0.45`) — similarity cut-off for half marks
+- `SPEAKING_BORDERLINE_BAND` (default `0.05`) — flags similarities near cut-offs for teacher attention
+- `SPEAKING_WINDOW_SIZE` (default `40`) / `SPEAKING_WINDOW_STEP` (default `20`) — overlapping transcript window size
+
+### Docker / Render Notes
+- `deploy/Dockerfile.api` uses `node:20-slim` (Debian slim) instead of Alpine because `@huggingface/transformers` depends on native libraries (`onnxruntime-node`, `sharp`).
+- The embedding model is loaded lazily only when an admin clicks **Start Scoring** after the exam ends (and pauses automatically if any exam goes live).
+- Pre-download the model during build if you want zero first-score cold start. On memory-constrained hosts (e.g. 512 MB free Render), run `pnpm dev:worker` against the same `DATABASE_URL` on a laptop if needed.
+
+### Authoring Speaking Questions (Excel)
+Download the updated template from `GET /api/admin/questions/template.xlsx`. New optional columns:
+- `type`: `mcq` (default), `speak`, or `choose_explain`
+- `explain_on`: original option key (`A`/`B`/`C`/`D`) that opens the speaking panel for `choose_explain`
+- `prep_seconds`: preparation timer (default `30`)
+- `speak_seconds`: speaking timer (default `120`)
+- `key_points`: `point:marks | point:marks` (required for `speak` and `choose_explain`)
+
+Legacy 13-column MCQ spreadsheets continue to import as `mcq`.

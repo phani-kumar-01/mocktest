@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client.js';
 import { sendEmail, buildReportEmailHtml } from '../modules/mail/index.js';
 import { generateStudentReportPdf } from '../modules/mail/pdf.js';
@@ -45,6 +45,22 @@ export const job: JobDefinition = {
     // Send claimed batch in parallel (up to 5x faster than sequential)
     await Promise.allSettled(claimedItems.map(async (item) => {
       try {
+        // Defense in depth: never email a student whose result is still pending_review
+        const [resRow] = await db.select({ status: schema.results.status })
+          .from(schema.results)
+          .where(and(
+            eq(schema.results.examId, item.examId),
+            eq(schema.results.studentId, item.studentId)
+          ))
+          .limit(1);
+
+        if (resRow?.status === 'pending_review') {
+          await db.update(schema.mailQueue)
+            .set({ status: 'failed', lastError: 'Skipped: result is pending teacher review' })
+            .where(eq(schema.mailQueue.id, item.id));
+          return;
+        }
+
         const [pdfBuffer, analysis] = await Promise.all([
           generateStudentReportPdf(item.examId, item.studentId),
           getStudentAnalysis(item.examId, item.studentId).catch(() => null)

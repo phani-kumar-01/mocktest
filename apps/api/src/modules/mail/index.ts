@@ -320,16 +320,18 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .set({ resultsPublished: true })
       .where(eq(schema.exams.id, id));
 
-    // Fetch all submitted attempts for this exam with student info
+    // Fetch all submitted attempts for this exam with student info & result status
     const submittedAttempts = await db.select({
       attemptId: schema.attempts.id,
       studentId: schema.students.id,
       rollNo: schema.students.rollNo,
       name: schema.students.name,
-      email: schema.students.email
+      email: schema.students.email,
+      resultStatus: schema.results.status
     })
       .from(schema.attempts)
       .innerJoin(schema.students, eq(schema.attempts.studentId, schema.students.id))
+      .leftJoin(schema.results, eq(schema.attempts.id, schema.results.attemptId))
       .where(and(
         eq(schema.attempts.examId, id),
         sql`attempts.status in ('submitted', 'auto_submitted')`
@@ -337,8 +339,13 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 
     let enqueued = 0;
     let skipped = 0;
+    let skippedPendingReview = 0;
 
     for (const item of submittedAttempts) {
+      if (item.resultStatus === 'pending_review') {
+        skippedPendingReview++;
+        continue;
+      }
       if (!item.email || !item.email.includes('@')) {
         skipped++;
         continue;
@@ -364,7 +371,8 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     return reply.send({
       success: true,
       enqueuedCount: enqueued,
-      skippedNoEmailCount: skipped
+      skippedNoEmailCount: skipped,
+      skippedPendingReviewCount: skippedPendingReview
     });
   });
 
