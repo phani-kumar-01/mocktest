@@ -259,11 +259,11 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
         batchSize: effectiveBatchSize
       });
 
-      for (const r of qRows) {
+      await Promise.all(qRows.map(async (r) => {
         const verdict = verdicts.get(r.id);
         if (!verdict) {
           ungradedCount += 1;
-          continue;
+          return;
         }
 
         const maxMarks = Math.max(0, Number(r.maxMarks || 1));
@@ -306,7 +306,7 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
           })
           .where(eq(schema.spokenAnswers.id, r.id));
         judgedCount += 1;
-      }
+      }));
     }
 
     return reply.send({
@@ -322,6 +322,71 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       skippedNoRubricCount,
       contradictionCount,
       mismatchCount
+    });
+  });
+
+  // 6b. POST /api/admin/exams/:id/speaking/approve-clean (single bulk approval for unflagged review rows)
+  fastify.post('/admin/exams/:id/speaking/approve-clean', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const admin = request.sessionUser!;
+
+    const rows = await db.select({
+      id: schema.spokenAnswers.id,
+      attemptId: schema.spokenAnswers.attemptId,
+      studentId: schema.attempts.studentId,
+      suggestedScore: schema.spokenAnswers.suggestedScore,
+      maxMarks: schema.examQuestions.marks,
+      pointResults: schema.spokenAnswers.pointResults
+    })
+      .from(schema.spokenAnswers)
+      .innerJoin(schema.attempts, eq(schema.spokenAnswers.attemptId, schema.attempts.id))
+      .innerJoin(schema.examQuestions, eq(schema.spokenAnswers.questionId, schema.examQuestions.id))
+      .where(and(
+        eq(schema.attempts.examId, id),
+        eq(schema.spokenAnswers.status, 'review')
+      ));
+
+    const cleanRows = rows.filter(r => {
+      if (r.suggestedScore == null) return false;
+      const flags: string[] = Array.isArray((r.pointResults as any)?.flags) ? (r.pointResults as any).flags : [];
+      const warningFlags = flags.filter(f => f !== 'llm_judged');
+      return warningFlags.length === 0;
+    });
+
+    if (cleanRows.length === 0) {
+      return reply.send({ approvedCount: 0, attemptsRecomputed: 0 });
+    }
+
+    const now = new Date();
+    const reviewer = admin.username || admin.name || admin.id;
+    const touchedAttempts = new Set<string>();
+    const touchedStudents = new Set<string>();
+
+    await Promise.all(cleanRows.map(async (r) => {
+      const maxMarks = Math.max(0, Number(r.maxMarks || 1));
+      const clamped = Number(Math.max(0, Math.min(maxMarks, Number(r.suggestedScore))).toFixed(2));
+      await db.update(schema.spokenAnswers)
+        .set({
+          finalScore: String(clamped),
+          status: 'final',
+          reviewedBy: reviewer,
+          reviewedAt: now
+        })
+        .where(eq(schema.spokenAnswers.id, r.id));
+      touchedAttempts.add(r.attemptId);
+      touchedStudents.add(r.studentId);
+    }));
+
+    for (const attemptId of touchedAttempts) {
+      await computeAttemptResults(attemptId);
+    }
+    for (const studentId of touchedStudents) {
+      invalidateStudentReportCache(id, studentId).catch(() => {});
+    }
+
+    return reply.send({
+      approvedCount: cleanRows.length,
+      attemptsRecomputed: touchedAttempts.size
     });
   });
 

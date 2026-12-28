@@ -57,10 +57,15 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [flushQueue, logTabEvent]);
 
-  // Lightweight navigation shortcuts (never block typing inside inputs/textareas)
+  // Lightweight navigation shortcuts (never block typing or fire behind modals)
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (showSubmitModal || showMobilePalette) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) return;
       if (e.key === 'ArrowRight') nextQuestion();
       else if (e.key === 'ArrowLeft') prevQuestion();
       else if (['1', '2', '3', '4'].includes(e.key)) {
@@ -73,7 +78,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [currentIndex, questions, nextQuestion, prevQuestion, selectOption]);
+  }, [currentIndex, questions, nextQuestion, prevQuestion, selectOption, showSubmitModal, showMobilePalette]);
 
   // Warn on close/refresh while exam is in progress & flush queued answers
   useEffect(() => {

@@ -31,6 +31,8 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
   const rafRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const finishedRef = useRef(false);
+  const activeQidRef = useRef(qid);
+  activeQidRef.current = qid;
 
   phaseRef.current = phase;
   timerRef.current = timer;
@@ -83,6 +85,7 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
   const finishAndSave = async () => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    const targetQid = qid;
     setPhase('done');
     setSaving(true);
 
@@ -126,11 +129,13 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
       streamRef.current = null;
     }
 
-    setFinalText(transcript);
-    setInterimText('');
+    if (activeQidRef.current === targetQid) {
+      setFinalText(transcript);
+      setInterimText('');
+    }
     try {
       await saveSpokenAnswer({
-        qid,
+        qid: targetQid,
         transcript,
         durationMs,
         sttError: errorCode,
@@ -138,7 +143,9 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
         audioMime
       });
     } finally {
-      setSaving(false);
+      if (activeQidRef.current === targetQid) {
+        setSaving(false);
+      }
     }
   };
 

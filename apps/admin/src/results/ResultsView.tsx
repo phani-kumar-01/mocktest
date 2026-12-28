@@ -879,7 +879,11 @@ export default function ResultsView() {
                                 : 'bg-neutral-100 text-ink'
                             }`}
                           >
-                            {!isAnswered ? '⚪ Unanswered' : q.isCorrect ? '✓ Correct (+1)' : '✕ Incorrect (0)'}
+                            {!isAnswered
+                              ? '⚪ Unanswered'
+                              : q.isCorrect
+                              ? `✓ Correct (${q.marksAwarded ?? 1}${q.maxMarks != null ? `/${q.maxMarks}` : ''})`
+                              : `✕ Incorrect (${q.marksAwarded ?? 0}${q.maxMarks != null ? `/${q.maxMarks}` : ''})`}
                           </span>
                         </div>
                       </div>

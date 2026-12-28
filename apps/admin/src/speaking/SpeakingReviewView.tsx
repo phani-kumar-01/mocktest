@@ -37,6 +37,22 @@ interface ReviewItem {
     flags?: string[];
     wordCount?: number;
     error?: string;
+    minilmScore?: number | null;
+    llmVerdict?: {
+      provider: string;
+      model: string;
+      contradiction: boolean;
+      shortFeedback: string;
+      suggestedScore: number;
+      maxMarks?: number;
+      verified?: boolean;
+      pointResults?: {
+        text: string;
+        status: 'covered' | 'partial' | 'missing';
+        marks: number;
+        reason: string;
+      }[];
+    };
   } | null;
   suggestedScore: number | null;
   finalScore: number | null;
@@ -240,17 +256,14 @@ export default function SpeakingReviewView() {
     const confirmed = await confirm(`Confirm suggested scores for ${cleanReviewables.length} unflagged answer(s)?`, { title: 'Approve clean answers', confirmLabel: 'Approve All' });
     if (!confirmed) return;
     setBulkApproving(true);
-    let ok = 0;
     try {
-      for (const item of cleanReviewables) {
-        await api.put(`/admin/speaking/${item.id}/review`, { finalScore: Number(item.suggestedScore) });
-        ok += 1;
-      }
-      setFeedback({ type: 'ok', msg: `Approved ${ok} clean answer(s).` });
+      const res: any = await api.post(`/admin/exams/${activeExamId}/speaking/approve-clean`, {});
+      setFeedback({ type: 'ok', msg: `Approved ${res?.approvedCount ?? 0} clean answer(s) and updated ${res?.attemptsRecomputed ?? 0} student result(s).` });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
       queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
+      queryClient.invalidateQueries({ queryKey: ['speakingCalibration', activeExamId] });
     } catch (err: any) {
-      setFeedback({ type: 'err', msg: err?.message || `Approved ${ok}, then hit an error.` });
+      setFeedback({ type: 'err', msg: err?.message || 'Could not approve clean answers.' });
     } finally {
       setBulkApproving(false);
     }
@@ -418,9 +431,6 @@ export default function SpeakingReviewView() {
                   {retryFailedMutation.isPending ? 'Retrying...' : `Retry Failed (${counts.failed})`}
                 </button>
               )}
-              <button type="button" onClick={() => batchJudgeMutation.mutate()} disabled={batchJudgeMutation.isPending} className="btn-soft btn-sm">
-                {batchJudgeMutation.isPending ? 'Reviewing...' : 'Auto-Review Answers'}
-              </button>
               <button type="button" onClick={exportCsv} className="btn-secondary btn-sm">Download CSV</button>
               <button
                 type="button"
@@ -653,8 +663,17 @@ export default function SpeakingReviewView() {
                           {item.status}
                         </span>
                         {flags.map(f => (
-                          <span key={f} className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
-                            {f.replace(/_/g, ' ')}
+                          <span
+                            key={f}
+                            className={`text-xs font-medium px-2 py-0.5 rounded-full border ${
+                              f === 'llm_judged'
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : f === 'contradiction' || f === 'llm_minilm_mismatch'
+                                ? 'bg-red-50 border-red-200 text-red-700'
+                                : 'bg-amber-50 border-amber-200 text-amber-800'
+                            }`}
+                          >
+                            {f === 'llm_judged' ? 'LLM verified' : f.replace(/_/g, ' ')}
                           </span>
                         ))}
                       </div>
@@ -683,23 +702,55 @@ export default function SpeakingReviewView() {
                       />
                     )}
 
+                    {item.pointResults?.llmVerdict && (
+                      <div className="bg-emerald-50/50 border border-emerald-200 rounded-lg p-3 text-xs space-y-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-emerald-900">
+                            LLM Judge ({item.pointResults.llmVerdict.model})
+                          </span>
+                          <div className="flex items-center gap-2 font-mono">
+                            {typeof item.pointResults.minilmScore === 'number' && (
+                              <span className="px-2 py-0.5 rounded bg-white border border-neutral-200 text-neutral-700">
+                                MiniLM: {item.pointResults.minilmScore}/{item.maxMarks}
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-900 font-semibold">
+                              LLM: {item.pointResults.llmVerdict.suggestedScore}/{item.maxMarks}
+                            </span>
+                          </div>
+                        </div>
+                        {item.pointResults.llmVerdict.shortFeedback && (
+                          <p className="text-neutral-700">{item.pointResults.llmVerdict.shortFeedback}</p>
+                        )}
+                      </div>
+                    )}
+
                     {Array.isArray(item.keyPoints) && item.keyPoints.length > 0 && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                         {item.keyPoints.map((kp, idx) => {
                           const match = item.pointResults?.points?.[idx];
+                          const llmPoint = item.pointResults?.llmVerdict?.pointResults?.[idx];
                           return (
                             <div key={idx} className="bg-[#fcfafa] border border-red-100 rounded-lg p-2.5 text-xs space-y-0.5">
                               <div className="flex justify-between gap-2">
                                 <span className="font-medium text-[#2a2424]">{kp.text}</span>
                                 <span className="font-mono text-neutral-600 shrink-0">
-                                  {match ? `${match.awardedMarks}/${kp.marks}` : `—/${kp.marks}`}
+                                  {llmPoint
+                                    ? `${llmPoint.marks}/${kp.marks}`
+                                    : match
+                                    ? `${match.awardedMarks}/${kp.marks}`
+                                    : `—/${kp.marks}`}
                                 </span>
                               </div>
-                              {match && (
+                              {llmPoint ? (
+                                <div className="text-xs text-emerald-800">
+                                  {llmPoint.status}{llmPoint.reason ? ` · ${llmPoint.reason}` : ''}
+                                </div>
+                              ) : match ? (
                                 <div className="text-xs text-neutral-500">
                                   {match.status} &bull; match {match.similarity}
                                 </div>
-                              )}
+                              ) : null}
                               {Array.isArray(kp.alternatives) && kp.alternatives.length > 0 && (
                                 <div className="pt-1 mt-1 border-t border-red-100/70 space-y-0.5">
                                   <span className="block text-xs font-semibold uppercase text-purple-700">
