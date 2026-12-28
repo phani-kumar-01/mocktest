@@ -7,6 +7,7 @@ import { eq, and } from 'drizzle-orm';
 import { FastifyInstance } from 'fastify';
 import {
   splitTranscriptWindows,
+  normalizeTranscriptForScoring,
   cosineSimilarity,
   scoreTranscriptWithEmbedder,
   EmbedderFn
@@ -104,6 +105,36 @@ describe('Speaking Exams — Phase 3: Scoring Engine & Background Job', () => {
     expect(windows.length).toBeGreaterThanOrEqual(4);
     expect(windows[0].split(/\s+/).length).toBe(40);
     expect(windows[1]).toContain('w20');
+  });
+
+  it('normalizes STT mishears and removes vocal fillers while preserving negation and opposing terms', () => {
+    const raw = 'Uh, you know, um sequel uses no sequel? No, stack is not life-o, wait, it is life-o, and hmm fibonachi is not mutable.';
+    const normalized = normalizeTranscriptForScoring(raw);
+    expect(normalized).toContain('SQL');
+    expect(normalized).toContain('NoSQL');
+    expect(normalized).toContain('LIFO');
+    expect(normalized).toContain('Fibonacci');
+    expect(normalized).not.toMatch(/\b(um|uh|hmm|you know)\b/i);
+    // Crucial: negations and opposing terms must remain untouched for trap detection
+    expect(normalized.toLowerCase()).toContain('not');
+    expect(normalized.toLowerCase()).toContain('mutable');
+  });
+
+  it('awards full marks when student uses a valid alternative approach listed in keyPoints.alternatives', async () => {
+    const result = await scoreTranscriptWithEmbedder({
+      transcript: 'A stack follows last in first out ordering in memory.',
+      keyPoints: [
+        {
+          text: 'stack is LIFO',
+          marks: 5,
+          alternatives: ['stack follows last in first out ordering in memory']
+        }
+      ],
+      embedder: fakeEmbedder
+    });
+    expect(result.suggestedScore).toBe(5);
+    expect(result.pointResults[0].status).toBe('covered');
+    expect(result.pointResults[0].similarity).toBeCloseTo(1, 3);
   });
 
   it('computes cosine similarity correctly', () => {

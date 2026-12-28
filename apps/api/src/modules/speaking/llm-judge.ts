@@ -191,7 +191,7 @@ export async function judgeTranscriptWithLlm(params: {
   const prompt = [
     'You are a strict, fair exam grader. Grade the student spoken answer (may have minor STT errors like a dropped keyword) ONLY against the rubric key points.',
     'Watch carefully for OPPOSITE MEANING / NEGATION traps (e.g. "mutable" instead of "immutable", "faster" instead of "slower").',
-    'Treat synonyms like "cannot be changed" and "immutable" as equivalent.',
+    'Treat synonyms like "cannot be changed" and "immutable" as equivalent, and accept ANY valid alternative approach, phrasing, or example listed in each key point\'s "alternatives" (or any other technically accurate approach).',
     'Return ONLY valid JSON: {"contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}',
     params.questionBody ? `Question: ${params.questionBody}` : '',
     `Key points: ${JSON.stringify(params.keyPoints)}`,
@@ -238,6 +238,7 @@ export async function judgeBatchWithLlm(params: {
       'You are a strict, fair exam grader. Grade EACH student answer (may contain minor STT errors) ONLY against the rubric key points.',
       'Each answer has a unique ID (1 uppercase letter + 4 digits, e.g. A0542). Return that EXACT ID for every answer so results never mix.',
       'Watch carefully for OPPOSITE MEANING / NEGATION traps.',
+      'Accept ANY valid alternative approach, phrasing, or synonym listed in each key point\'s "alternatives" (or any other technically correct approach).',
       'Return ONLY valid JSON: {"results": [{"id": "A0542", "contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}]}',
       params.questionBody ? `Question: ${params.questionBody}` : '',
       `Key points: ${JSON.stringify(params.keyPoints)}`,

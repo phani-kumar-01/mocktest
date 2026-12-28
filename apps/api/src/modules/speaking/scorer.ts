@@ -43,6 +43,47 @@ export function getScoringThresholds(): ScoringThresholds {
   };
 }
 
+const STT_NORMALIZATION_RULES: [RegExp, string][] = [
+  [/\bno\s+sequel\b/gi, 'NoSQL'],
+  [/\b(?:ess\s+queue\s+ell|s\s+q\s+l|sequel)\b/gi, 'SQL'],
+  [/\b(?:life[\s-]+o|lie\s+foe)\b/gi, 'LIFO'],
+  [/\b(?:fife[\s-]+o|fie\s+foe)\b/gi, 'FIFO'],
+  [/\b(?:fibonachi|fib\s+o\s+nachi)\b/gi, 'Fibonacci'],
+  [/\bjay\s+son\b/gi, 'JSON'],
+  [/\bmew\s+tex\b/gi, 'mutex'],
+  [/\bsema\s+four\b/gi, 'semaphore'],
+  [/\bpoly\s+morphism\b/gi, 'polymorphism'],
+  [/\bbig\s+oh\b/gi, 'Big-O'],
+  [/\bd\s+n\s+s\b/gi, 'DNS'],
+  [/\bt\s+c\s+p\b/gi, 'TCP'],
+  [/\bu\s+d\s+p\b/gi, 'UDP'],
+  [/\ba\s+p\s+i\b/gi, 'API'],
+  [/\bh\s+t\s+t\s+p\s+s\b/gi, 'HTTPS'],
+  [/\bh\s+t\s+t\s+p\b/gi, 'HTTP'],
+  [/\bo\s+o\s+p\b/gi, 'OOP'],
+  [/\bd\s+b\s+m\s+s\b/gi, 'DBMS'],
+  [/\b(?:b\s+tree|bee\s+tree)\b/gi, 'B-tree'],
+  [/\breg\s+ex\b/gi, 'regex'],
+  [/\bc\s+i\s+c\s+d\b/gi, 'CI/CD']
+];
+
+const FILLER_WORDS_RE = /\b(?:um+|uh+|er+|erm+|ah+|hmm+|you\s+know)\b[,.]?/gi;
+
+/**
+ * Non-destructively normalize common STT mishears and strip pure vocal fillers
+ * before embedding windowing. Preserves negation and opposing terms so trap
+ * detection remains strict.
+ */
+export function normalizeTranscriptForScoring(transcript: string): string {
+  let text = (transcript || '').trim();
+  if (!text) return '';
+  for (const [pattern, replacement] of STT_NORMALIZATION_RULES) {
+    text = text.replace(pattern, replacement);
+  }
+  text = text.replace(FILLER_WORDS_RE, ' ');
+  return text.replace(/\s+([.,!?;:])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+}
+
 export function splitTranscriptWindows(
   transcript: string,
   windowSize = 40,
@@ -103,6 +144,8 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   if (normA === 0 || normB === 0) return 0;
   return dot / denom;
 }
+
+const NO_ANSWER_ADMISSION_RE = /^(?:(?:sorry|um+|uh+|well|sir|madam)[,\s]+)*(?:i\s+(?:don'?t|do\s+not|cannot|can'?t|did\s+not|didn'?t|have\s+not|haven'?t|am\s+not|never)\s+(?:know|remember|recall|studied|learned|sure|heard\s+of|done\s+any)|i\s+forgot|not\s+sure|no\s+idea)\b/i;
 
 const NEGATION_RE = /\b(not|no|never|none|nothing|neither|nor|cannot|can't|don't|doesn't|didn't|won't|wouldn't|shouldn't|isn't|aren't|wasn't|weren't|without)\b/i;
 
@@ -202,10 +245,42 @@ export async function scoreTranscriptWithEmbedder(params: {
     globalFlags.add('short_transcript');
   }
 
-  const windows = splitTranscriptWindows(trimmed, thresholds.windowSize, thresholds.windowStep);
-  const kpTexts = params.keyPoints.map(k => k.text);
+  // Detect pure short "I don't know / forgot / cannot recall" admissions so repeating
+  // question keywords in an admission never inflates Pass 1 similarity scores.
+  if (wordCount < 18 && NO_ANSWER_ADMISSION_RE.test(trimmed)) {
+    globalFlags.add('no_answer_admission');
+    return {
+      suggestedScore: 0,
+      wordCount,
+      flags: Array.from(globalFlags),
+      pointResults: params.keyPoints.map(kp => ({
+        text: kp.text,
+        maxMarks: kp.marks,
+        awardedMarks: 0,
+        similarity: 0,
+        matchedWindow: trimmed,
+        status: 'missing',
+        flags: ['no_answer_admission']
+      }))
+    };
+  }
+
+  const normalizedForScoring = normalizeTranscriptForScoring(trimmed) || trimmed;
+  const windows = splitTranscriptWindows(normalizedForScoring, thresholds.windowSize, thresholds.windowStep);
+  const kpVariants = params.keyPoints.map(k => {
+    const alts = Array.isArray(k.alternatives) ? k.alternatives.map(a => a.trim()).filter(Boolean) : [];
+    return [k.text, ...alts];
+  });
+  const flatKpTexts = kpVariants.flat();
+  const kpRanges: Array<{ start: number; count: number }> = [];
+  let cursor = 0;
+  for (const vars of kpVariants) {
+    kpRanges.push({ start: cursor, count: vars.length });
+    cursor += vars.length;
+  }
+
   const cache = params.keyPointCache ?? (params.questionId ? defaultKeyPointCache : undefined);
-  const cacheKey = params.questionId ? `${params.questionId}::${kpTexts.join('|')}` : undefined;
+  const cacheKey = params.questionId ? `${params.questionId}::${flatKpTexts.join('|')}` : undefined;
 
   let kpEmbeds: number[][];
   let winEmbeds: number[][];
@@ -214,10 +289,10 @@ export async function scoreTranscriptWithEmbedder(params: {
     kpEmbeds = cache.get(cacheKey)!;
     winEmbeds = await params.embedder(windows);
   } else {
-    // Batch key points + windows in a single inference call (faster on CPU)
-    const embeddings = await params.embedder([...kpTexts, ...windows]);
-    kpEmbeds = embeddings.slice(0, kpTexts.length);
-    winEmbeds = embeddings.slice(kpTexts.length);
+    // Batch key point variants + windows in a single inference call (faster on CPU)
+    const embeddings = await params.embedder([...flatKpTexts, ...windows]);
+    kpEmbeds = embeddings.slice(0, flatKpTexts.length);
+    winEmbeds = embeddings.slice(flatKpTexts.length);
 
     if (cache && cacheKey && kpEmbeds.length > 0) {
       if (cache.size >= MAX_KP_CACHE_ENTRIES) {
@@ -233,15 +308,22 @@ export async function scoreTranscriptWithEmbedder(params: {
 
   for (let i = 0; i < params.keyPoints.length; i++) {
     const kp = params.keyPoints[i];
-    const kpVec = kpEmbeds[i] || [];
+    const range = kpRanges[i];
+    const vars = kpVariants[i];
     let bestSim = -1;
     let bestWindow = windows[0] || '';
+    let bestVariantText = kp.text;
 
-    for (let j = 0; j < windows.length; j++) {
-      const sim = cosineSimilarity(kpVec, winEmbeds[j] || []);
-      if (sim > bestSim) {
-        bestSim = sim;
-        bestWindow = windows[j];
+    for (let v = 0; v < range.count; v++) {
+      const kpVec = kpEmbeds[range.start + v] || [];
+      const varText = vars[v];
+      for (let j = 0; j < windows.length; j++) {
+        const sim = cosineSimilarity(kpVec, winEmbeds[j] || []);
+        if (sim > bestSim) {
+          bestSim = sim;
+          bestWindow = windows[j];
+          bestVariantText = varText;
+        }
       }
     }
 
@@ -267,14 +349,14 @@ export async function scoreTranscriptWithEmbedder(params: {
     }
 
     // Ignore false negation_mismatch when key point uses "cannot" to define a positive synonym like "immutable"
-    const kpIsImmutableDef = /\bimmutable\b/i.test(kp.text) && /\bcannot\b|\bcan't\b/i.test(kp.text);
+    const kpIsImmutableDef = /\bimmutable\b/i.test(bestVariantText) && /\bcannot\b|\bcan't\b/i.test(bestVariantText);
     const winSaysImmutable = /\bimmutable\b/i.test(bestWindow) && !/\bnot\s+immutable\b/i.test(bestWindow);
-    if (hasNegation(kp.text) !== hasNegation(bestWindow) && !(kpIsImmutableDef && winSaysImmutable)) {
+    if (hasNegation(bestVariantText) !== hasNegation(bestWindow) && !(kpIsImmutableDef && winSaysImmutable)) {
       pointFlags.push('negation_mismatch');
       globalFlags.add('negation_mismatch');
     }
 
-    if (hasOpposingTermMismatch(kp.text, bestWindow)) {
+    if (hasOpposingTermMismatch(bestVariantText, bestWindow)) {
       pointFlags.push('term_mismatch');
       globalFlags.add('term_mismatch');
     }

@@ -8,7 +8,8 @@ export type QuestionType = z.infer<typeof QuestionTypeSchema>;
 
 export const KeyPointSchema = z.object({
   text: z.string().min(1, 'Key point text is required'),
-  marks: z.coerce.number().positive('Key point marks must be positive')
+  marks: z.coerce.number().positive('Key point marks must be positive'),
+  alternatives: z.array(z.string().min(1)).optional()
 });
 export type KeyPoint = z.infer<typeof KeyPointSchema>;
 
