@@ -72,7 +72,7 @@ services:
       - key: LLM_JUDGE_API_KEY
         sync: false
       - key: LLM_JUDGE_MODEL
-        value: openrouter/free # or openai/gpt-oss-20b (groq)
+        value: nvidia/nemotron-3.5-lightning:free # or openai/gpt-oss-20b (groq)
       # Neon Object Storage (PDF report cache + speaking audio backups)
       - key: AWS_ENDPOINT_URL_S3
         sync: false

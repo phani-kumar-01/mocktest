@@ -25,7 +25,7 @@ export interface BatchJudgeItem {
 }
 
 const DEFAULT_MODELS: Record<Exclude<LlmJudgeProvider, 'disabled'>, string> = {
-  openrouter: 'openrouter/free',
+  openrouter: 'nvidia/nemotron-3.5-lightning:free',
   groq: 'openai/gpt-oss-20b'
 };
 
@@ -217,7 +217,9 @@ export async function judgeBatchWithLlm(params: {
   const nonEmpty = params.items.filter(i => i.transcript.trim().length > 0);
   if (nonEmpty.length === 0) return results;
 
-  const batchSize = Math.max(1, Math.min(params.batchSize ?? 50, 200));
+  const { provider } = getLlmJudgeConfig();
+  const defaultBatch = provider === 'openrouter' ? 25 : 50;
+  const batchSize = Math.max(1, Math.min(params.batchSize ?? defaultBatch, 200));
 
   async function callChunk(chunk: BatchJudgeItem[], allowRetry: boolean): Promise<void> {
     const { anonToReal, codeById } = buildAnonymousBatchCodes(chunk);
@@ -227,17 +229,18 @@ export async function judgeBatchWithLlm(params: {
     }));
 
     const prompt = [
-      'You are a strict, fair exam grader. Grade EACH student answer (may contain minor STT errors) ONLY against the rubric key points.',
+      'You are a strict, fair exam grader. Grade EACH student answer (may contain minor STT errors or filler words like "um"/"uh") ONLY against the rubric key points.',
       'Each answer has a unique ID (1 uppercase letter + 4 digits, e.g. A0542). Return that EXACT ID for every answer so results never mix.',
-      'Watch carefully for OPPOSITE MEANING / NEGATION traps.',
-      'Accept ANY valid alternative approach, phrasing, or synonym listed in each key point\'s "alternatives" (or any other technically correct approach).',
+      'Watch carefully for OPPOSITE MEANING / NEGATION traps (set contradiction=true only when the student states the opposite of a correct fact).',
+      'Accept ANY valid alternative approach, colloquial phrasing, analogy, or synonym listed in each key point\'s "alternatives" (or any other technically correct approach).',
+      'Keep "shortFeedback" <= 12 words and each point "reason" <= 8 words so bulk responses stay fast.',
       'Return ONLY valid JSON: {"results": [{"id": "A0542", "contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}]}',
       params.questionBody ? `Question: ${params.questionBody}` : '',
       `Key points: ${JSON.stringify(params.keyPoints)}`,
       `Student answers: ${JSON.stringify(payloadAnswers)}`
     ].filter(Boolean).join('\n');
 
-    const { status, json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 45_000);
+    const { status, json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 90_000);
 
     if (status === 429 && allowRetry) {
       await new Promise(r => setTimeout(r, 15_000));
