@@ -9,6 +9,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { errorHandler } from './lib/errors.js';
+import { registerEmptySafeJsonParser } from './lib/scorer-client.js';
 import { db, schema } from './db/client.js';
 import { isStorageAvailable, STORAGE_BUCKET, listObjects } from './lib/storage.js';
 
@@ -24,20 +25,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.setErrorHandler(errorHandler);
 
   // Support empty JSON request bodies gracefully without throwing FST_ERR_CTP_EMPTY_JSON_BODY
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body: string | Buffer, done) => {
-    const raw = typeof body === 'string' ? body : (body ? body.toString('utf-8') : '');
-    if (!raw.trim()) {
-      done(null, {});
-      return;
-    }
-    try {
-      const json = JSON.parse(raw);
-      done(null, json);
-    } catch (err: any) {
-      err.statusCode = 400;
-      done(err, undefined);
-    }
-  });
+  registerEmptySafeJsonParser(app);
 
   // Plugins
   const allowedOrigins = (process.env.CORS_ORIGINS || '')

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './lib/api.js';
 
 interface TypingPanelProps {
@@ -7,12 +7,61 @@ interface TypingPanelProps {
   referenceText: string;
 }
 
+const draftKey = (attemptId: string, qid: string) => `elite_typing_${attemptId}_${qid}`;
+
+export function hasSavedTypingAnswer(attemptId: string | null, qid: string): boolean {
+  if (!attemptId) return false;
+  try {
+    const raw = localStorage.getItem(draftKey(attemptId, qid));
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { saved?: boolean; typedText?: string };
+    return Boolean(parsed.saved && parsed.typedText?.trim());
+  } catch {
+    return false;
+  }
+}
+
 export default function TypingPanel({ attemptId, qid, referenceText }: TypingPanelProps) {
-  const [typedText, setTypedText] = useState('');
-  const [backspaceCount, setBackspaceCount] = useState(0);
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
-  const [result, setResult] = useState<{ wpm: number; accuracyPct: number } | null>(null);
-  const startedAtRef = useRef<number | null>(null);
+  const readDraft = () => {
+    try {
+      const raw = localStorage.getItem(draftKey(attemptId, qid));
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const [typedText, setTypedText] = useState<string>(() => readDraft()?.typedText || '');
+  const [backspaceCount, setBackspaceCount] = useState<number>(() => readDraft()?.backspaceCount || 0);
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>(() => (readDraft()?.saved ? 'saved' : 'idle'));
+  const [result, setResult] = useState<{ wpm: number; accuracyPct: number } | null>(() => readDraft()?.result || null);
+  const startedAtRef = useRef<number | null>(readDraft()?.startedAt || null);
+
+  // Reload draft cleanly when switching questions
+  useEffect(() => {
+    const d = readDraft();
+    setTypedText(d?.typedText || '');
+    setBackspaceCount(d?.backspaceCount || 0);
+    setStatus(d?.saved ? 'saved' : 'idle');
+    setResult(d?.result || null);
+    startedAtRef.current = d?.startedAt || null;
+  }, [attemptId, qid]);
+
+  const persistDraft = (patch: Partial<{ typedText: string; backspaceCount: number; startedAt: number | null; saved: boolean; result: { wpm: number; accuracyPct: number } | null }>) => {
+    const next = {
+      typedText,
+      backspaceCount,
+      startedAt: startedAtRef.current,
+      saved: status === 'saved',
+      result,
+      ...patch
+    };
+    try {
+      localStorage.setItem(draftKey(attemptId, qid), JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
+    }
+  };
 
   const handleChange = (value: string) => {
     if (startedAtRef.current === null && value.length > 0) {
@@ -20,11 +69,14 @@ export default function TypingPanel({ attemptId, qid, referenceText }: TypingPan
     }
     setTypedText(value);
     if (status === 'saved') setStatus('idle');
+    persistDraft({ typedText: value, saved: false, startedAt: startedAtRef.current });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Backspace') {
-      setBackspaceCount(c => c + 1);
+      const next = backspaceCount + 1;
+      setBackspaceCount(next);
+      persistDraft({ backspaceCount: next });
     }
   };
 
@@ -37,8 +89,10 @@ export default function TypingPanel({ attemptId, qid, referenceText }: TypingPan
         durationMs,
         backspaceCount
       });
-      setResult({ wpm: res.wpm, accuracyPct: res.accuracyPct });
+      const score = { wpm: res.wpm, accuracyPct: res.accuracyPct };
+      setResult(score);
       setStatus('saved');
+      persistDraft({ saved: true, result: score });
     } catch {
       setStatus('error');
     }
@@ -46,7 +100,7 @@ export default function TypingPanel({ attemptId, qid, referenceText }: TypingPan
 
   return (
     <div className="space-y-4">
-      <div className="p-4 rounded-lg bg-[#fcfafa] border border-red-100 select-none font-mono text-sm leading-relaxed whitespace-pre-wrap text-[#2a2424]">
+      <div className="p-4 rounded-xl bg-white border border-red-100 select-none font-mono text-sm leading-relaxed whitespace-pre-wrap text-[#2a2424]">
         {referenceText}
       </div>
       <textarea
@@ -56,9 +110,9 @@ export default function TypingPanel({ attemptId, qid, referenceText }: TypingPan
         onPaste={e => e.preventDefault()}
         rows={6}
         placeholder="Type the passage above accurately..."
-        className="w-full p-3 rounded-lg border border-red-200 focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono text-sm"
+        className="w-full p-3 rounded-xl border border-red-200 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono text-sm text-[#2a2424]"
       />
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div className="text-xs text-neutral-500 space-x-3">
           <span>Chars: {typedText.length} / {referenceText.length}</span>
           <span>Backspaces: {backspaceCount}</span>

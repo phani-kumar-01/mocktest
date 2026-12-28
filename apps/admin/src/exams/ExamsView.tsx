@@ -27,7 +27,7 @@ export default function ExamsView() {
   const [joinPolicy, setJoinPolicy] = useState<'FIXED_END' | 'FULL_DURATION'>('FULL_DURATION');
   const [lateJoinCutoff, setLateJoinCutoff] = useState<number | ''>('');
   const [batchFilter, setBatchFilter] = useState('');
-  const [requireSafeBrowser, setRequireSafeBrowser] = useState(true);
+  const [requireSafeBrowser, setRequireSafeBrowser] = useState(false);
 
   const { data: exams = [], refetch: refetchExams, isLoading } = useQuery({
     queryKey: ['adminExams'],
@@ -248,11 +248,6 @@ export default function ExamsView() {
                       <span className={`text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${badgeClass}`}>
                         {isLive ? '● Live' : exam.status}
                       </span>
-                      {exam.requireSafeBrowser !== false && (
-                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Safe Browser
-                        </span>
-                      )}
                     </div>
                     <p className="text-xs text-neutral-500">
                       {exam.subject ? <><span className="font-semibold text-[#2a2424]">{exam.subject}</span> • </> : null}

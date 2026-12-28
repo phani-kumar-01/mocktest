@@ -131,7 +131,7 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
         if (typeof MediaRecorder !== 'undefined') {
-          const recorder = new MediaRecorder(stream);
+          const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
           recorder.ondataavailable = (ev) => {
             if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
           };

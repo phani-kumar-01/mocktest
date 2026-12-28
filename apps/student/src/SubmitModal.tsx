@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useStudentExamStore } from './store.js';
+import { hasSavedTypingAnswer } from './TypingPanel.js';
 
 interface ModalProps {
   isOpen: boolean;
@@ -8,7 +9,7 @@ interface ModalProps {
 }
 
 export default function SubmitModal({ isOpen, onClose, onConfirm }: ModalProps) {
-  const { questions, answers, spokenAnswers, pendingSpokenQids, retryQueue, marked } = useStudentExamStore();
+  const { attemptId, questions, answers, spokenAnswers, pendingSpokenQids, retryQueue, marked } = useStudentExamStore();
   const [submitting, setSubmitting] = useState(false);
 
   if (!isOpen) return null;
@@ -18,6 +19,8 @@ export default function SubmitModal({ isOpen, onClose, onConfirm }: ModalProps) 
   for (const q of questions) {
     if (q.type === 'speak') {
       if (spokenAnswers[q.qid]) answered++;
+    } else if (q.type === 'typing') {
+      if (hasSavedTypingAnswer(attemptId, q.qid)) answered++;
     } else if (answers[q.qid] != null) {
       answered++;
     }

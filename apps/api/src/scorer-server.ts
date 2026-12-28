@@ -10,6 +10,7 @@ import {
 } from './jobs/speaking-scorer.js';
 import { getDefaultEmbedder } from './modules/speaking/scorer.js';
 import { computePostExamAnalytics } from './modules/results/analytics.js';
+import { registerEmptySafeJsonParser } from './lib/scorer-client.js';
 
 dotenv.config();
 
@@ -36,7 +37,12 @@ async function drainScoringQueue() {
 }
 
 async function verifyScorerKey(request: FastifyRequest, reply: FastifyReply) {
-  if (!SCORER_API_KEY) return; // local dev without key configured
+  if (!SCORER_API_KEY) {
+    if (process.env.NODE_ENV === 'production') {
+      return reply.status(503).send({ error: { code: 'SCORER_KEY_MISSING', message: 'SCORER_API_KEY is not configured in production' } });
+    }
+    return; // local dev without key configured
+  }
   const headerKey = (request.headers['x-scorer-key'] as string) || '';
   if (headerKey !== SCORER_API_KEY) {
     return reply.status(401).send({ error: { code: 'UNAUTHORIZED', message: 'Invalid x-scorer-key' } });
@@ -47,19 +53,7 @@ export async function buildScorerApp() {
   const app = fastify({ logger: process.env.NODE_ENV !== 'test' });
 
   // Allow empty JSON POST bodies (e.g. wake ping from Service 1) without throwing 415/FST_ERR_CTP_EMPTY_JSON_BODY
-  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body: string | Buffer, done) => {
-    const raw = typeof body === 'string' ? body : (body ? body.toString('utf-8') : '');
-    if (!raw.trim()) {
-      done(null, {});
-      return;
-    }
-    try {
-      done(null, JSON.parse(raw));
-    } catch (err: any) {
-      err.statusCode = 400;
-      done(err, undefined);
-    }
-  });
+  registerEmptySafeJsonParser(app);
 
   const allowedOrigins = (process.env.CORS_ORIGINS || '')
     .split(',')

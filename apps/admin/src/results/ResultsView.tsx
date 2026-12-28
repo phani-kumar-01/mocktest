@@ -62,7 +62,7 @@ export default function ResultsView() {
   });
 
   // Service 2 Post-Exam Analytics Query (score spread, hardest Qs, speaking & typing summaries)
-  const { data: service2Analytics } = useQuery({
+  const { data: service2Analytics, refetch: refetchAnalytics, isFetching: refreshingAnalytics } = useQuery({
     queryKey: ['adminExamAnalytics', selectedExamId],
     queryFn: () => api.get(`/admin/exams/${selectedExamId}/analytics`),
     enabled: !!selectedExamId && activeTab === 'charts'
@@ -428,7 +428,10 @@ export default function ResultsView() {
                     Generated {new Date(service2Analytics.generatedAt).toLocaleString()}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-full bg-white text-[#2a2424] border border-red-200 font-semibold">
+                    Analysed: {Math.max(0, (service2Analytics.summary?.submittedCount ?? 0) - (service2Analytics.summary?.pendingReviewCount ?? 0))} / {service2Analytics.summary?.totalAttempts ?? 0} students
+                  </span>
                   <span className="px-2.5 py-1 rounded-full bg-brand-50 text-brand-700 border border-red-100 font-semibold">
                     Speaking Queue: {service2Analytics.speakingReviewQueue?.review ?? 0} to review / {service2Analytics.speakingReviewQueue?.flaggedCount ?? 0} flagged
                   </span>
@@ -437,8 +440,36 @@ export default function ResultsView() {
                       Typing: {service2Analytics.typingSummary.avgWpm} WPM · {service2Analytics.typingSummary.avgAccuracyPct}% acc
                     </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => refetchAnalytics()}
+                    disabled={refreshingAnalytics}
+                    className="btn-secondary btn-sm"
+                  >
+                    {refreshingAnalytics ? 'Refreshing...' : 'Refresh Analysis'}
+                  </button>
                 </div>
               </div>
+
+              {service2Analytics.summary?.totalAttempts > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs text-neutral-600">
+                    <span>Student Analysis Progress</span>
+                    <span className="font-semibold text-[#2a2424]">
+                      {Math.round((Math.max(0, (service2Analytics.summary.submittedCount - service2Analytics.summary.pendingReviewCount)) / Math.max(service2Analytics.summary.totalAttempts, 1)) * 100)}% complete
+                      {service2Analytics.summary.pendingReviewCount > 0 ? ` (${service2Analytics.summary.pendingReviewCount} pending review)` : ''}
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 bg-red-50 rounded-full overflow-hidden border border-red-100">
+                    <div
+                      className="h-full bg-brand-600 transition-all"
+                      style={{
+                        width: `${Math.min(100, Math.round((Math.max(0, (service2Analytics.summary.submittedCount - service2Analytics.summary.pendingReviewCount)) / Math.max(service2Analytics.summary.totalAttempts, 1)) * 100))}%`
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {Array.isArray(service2Analytics.scoreSpread) && service2Analytics.scoreSpread.length > 0 && (
                 <div className="grid grid-cols-5 gap-3">

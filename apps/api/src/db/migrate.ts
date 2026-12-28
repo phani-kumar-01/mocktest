@@ -126,7 +126,7 @@ CREATE TABLE IF NOT EXISTS exam_questions (
   body_md text NOT NULL,
   code_snippet text,
   code_lang text DEFAULT 'python',
-  type text NOT NULL DEFAULT 'mcq' CHECK (type IN ('mcq','speak','choose_explain')),
+  type text NOT NULL DEFAULT 'mcq' CHECK (type IN ('mcq','speak','choose_explain','typing')),
   explain_on char(1) CHECK (explain_on IN ('a','b','c','d')),
   prep_seconds int DEFAULT 30,
   speak_seconds int DEFAULT 120,
@@ -257,6 +257,8 @@ ALTER TABLE exam_questions ALTER COLUMN correct DROP NOT NULL;
 ALTER TABLE results ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'final';
 
 -- Upgrade plan: original vs edited speaking transcripts + typing answers table
+ALTER TABLE exam_questions DROP CONSTRAINT IF EXISTS exam_questions_type_check;
+ALTER TABLE exam_questions ADD CONSTRAINT exam_questions_type_check CHECK (type IN ('mcq','speak','choose_explain','typing'));
 ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS original_transcript text;
 ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS edited_transcript text;
 

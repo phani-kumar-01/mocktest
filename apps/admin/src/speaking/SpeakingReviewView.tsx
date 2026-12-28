@@ -14,6 +14,8 @@ interface ReviewItem {
   maxMarks: number;
   keyPoints: { text: string; marks: number }[] | null;
   transcript: string;
+  originalTranscript?: string | null;
+  editedTranscript?: string | null;
   audioKey: string | null;
   durationMs: number | null;
   sttError: string | null;
@@ -43,6 +45,7 @@ export default function SpeakingReviewView() {
   const queryClient = useQueryClient();
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [draftScores, setDraftScores] = useState<Record<string, string>>({});
+  const [statusFilter, setStatusFilter] = useState<'all' | 'flagged' | 'review' | 'final' | 'failed'>('all');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
   const { data: examsData } = useQuery({
@@ -91,7 +94,24 @@ export default function SpeakingReviewView() {
     }
   });
 
+  const retryFailedMutation = useMutation({
+    mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/retry-failed`),
+    onSuccess: (res: any) => {
+      setFeedback({ type: 'ok', msg: `Re-queued ${res?.retriedCount ?? 0} failed answer(s) for scoring.` });
+      queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
+      queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
+    },
+    onError: (err: any) => {
+      setFeedback({ type: 'err', msg: err.message || 'Failed to retry failed answers' });
+    }
+  });
+
   const reviews: ReviewItem[] = reviewsData?.reviews || [];
+  const filteredReviews = reviews.filter(item => {
+    if (statusFilter === 'all') return true;
+    if (statusFilter === 'flagged') return (item.pointResults?.flags?.length || 0) > 0;
+    return item.status === statusFilter;
+  });
   const counts = statusData?.counts || { pending: 0, processing: 0, review: 0, final: 0, failed: 0, total: 0 };
 
   return (
@@ -164,15 +184,52 @@ export default function SpeakingReviewView() {
         ))}
       </div>
 
+      {/* Filter Tabs + Retry Failed */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {([
+            { id: 'all', label: `All (${reviews.length})` },
+            { id: 'flagged', label: `Flagged (${reviews.filter(r => (r.pointResults?.flags?.length || 0) > 0).length})` },
+            { id: 'review', label: `Needs Review (${counts.review})` },
+            { id: 'final', label: `Final (${counts.final})` },
+            { id: 'failed', label: `Failed (${counts.failed})` }
+          ] as const).map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                statusFilter === tab.id
+                  ? 'bg-brand-600 text-white border-brand-600'
+                  : 'bg-white text-[#2a2424] border-red-100 hover:bg-red-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        {counts.failed > 0 && (
+          <button
+            type="button"
+            onClick={() => retryFailedMutation.mutate()}
+            disabled={retryFailedMutation.isPending}
+            className="btn-secondary btn-sm"
+          >
+            {retryFailedMutation.isPending ? 'Retrying...' : `Retry Failed (${counts.failed})`}
+          </button>
+        )}
+      </div>
+
       {isLoading ? (
         <div className="text-sm text-neutral-500">Loading spoken answers...</div>
-      ) : reviews.length === 0 ? (
+      ) : filteredReviews.length === 0 ? (
         <div className="bg-white border border-red-100 rounded-xl p-8 text-center text-neutral-500 text-sm">
-          No spoken answers recorded for this exam yet.
+          No spoken answers match this filter.
         </div>
       ) : (
         <div className="space-y-4">
-          {reviews.map(item => {
+          {filteredReviews.map(item => {
             const flags = item.pointResults?.flags || [];
             const draftVal =
               draftScores[item.id] !== undefined
@@ -217,9 +274,16 @@ export default function SpeakingReviewView() {
 
                 <div className="text-sm font-medium text-[#2a2424]">{item.questionBody}</div>
 
-                {/* Transcript */}
-                <div className="bg-[#fcfafa] border border-red-100 rounded-lg p-3 text-sm text-[#2a2424] whitespace-pre-wrap">
-                  {item.transcript?.trim() ? item.transcript : <span className="italic text-neutral-400">Empty transcript — review audio manually</span>}
+                {/* Transcript (with original vs edited notice if changed) */}
+                <div className="bg-[#fcfafa] border border-red-100 rounded-lg p-3 text-sm text-[#2a2424] whitespace-pre-wrap space-y-2">
+                  <div>
+                    {item.transcript?.trim() ? item.transcript : <span className="italic text-neutral-400">Empty transcript — review audio manually</span>}
+                  </div>
+                  {item.originalTranscript && item.editedTranscript && item.originalTranscript !== item.editedTranscript && (
+                    <div className="pt-2 border-t border-red-100 text-xs text-neutral-500">
+                      <strong className="text-amber-800">Original STT:</strong> {item.originalTranscript}
+                    </div>
+                  )}
                 </div>
 
                 {/* Audio Player */}

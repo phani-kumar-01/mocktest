@@ -6,26 +6,25 @@ import { AppError } from '../../lib/errors.js';
 import { isAnyExamLive } from '../../jobs/speaking-scorer.js';
 import { computeAttemptResults } from '../results/index.js';
 import { getObject, isStorageAvailable } from '../../lib/storage.js';
+import { getScorerBaseUrl, scorerFetch } from '../../lib/scorer-client.js';
 
 const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.addHook('preHandler', requireRole('admin'));
 
   // 0. GET /api/admin/scorer/health (live Service 2 status for Admin Mail & Speaking views)
   fastify.get('/admin/scorer/health', async (_request, reply) => {
-    const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
+    const scorerUrl = getScorerBaseUrl();
     const checkedAt = new Date().toISOString();
     if (!scorerUrl) {
       return reply.send({ configured: false, status: 'not_configured', checkedAt });
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const res = await fetch(`${scorerUrl}/healthz`, { signal: controller.signal });
-      if (!res.ok) {
+      const res = await scorerFetch('/healthz', { timeoutMs: 5000 });
+      if (!res || !res.ok) {
         return reply.send({ configured: true, url: scorerUrl, status: 'sleeping', checkedAt });
       }
-      const data = (await res.json()) as any;
+      const data = (await res.json()) as { service?: string; isDraining?: boolean; memoryMb?: { rss: number; heapUsed: number } };
       return reply.send({
         configured: true,
         url: scorerUrl,
@@ -37,8 +36,6 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       });
     } catch {
       return reply.send({ configured: true, url: scorerUrl, status: 'sleeping', checkedAt });
-    } finally {
-      clearTimeout(timer);
     }
   });
 
@@ -62,18 +59,10 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .where(eq(schema.exams.id, id));
 
     // Wake dedicated Service 2 (Scorer & Analytics) if configured
-    const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
-    let scorerWakeTriggered = false;
-    if (scorerUrl) {
-      scorerWakeTriggered = true;
-      fetch(`${scorerUrl}/internal/scoring/${id}/start`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(process.env.SCORER_API_KEY ? { 'x-scorer-key': process.env.SCORER_API_KEY } : {})
-        },
-        body: '{}'
-      }).catch(err => fastify.log.warn({ err }, 'Failed to wake scorer service'));
+    const scorerWakeTriggered = Boolean(getScorerBaseUrl());
+    if (scorerWakeTriggered) {
+      scorerFetch(`/internal/scoring/${id}/start`, { method: 'POST', body: {}, timeoutMs: 8000 })
+        .catch(err => fastify.log.warn({ err }, 'Failed to wake scorer service'));
     }
 
     return reply.send({ started: true, examId: id, scorerWakeTriggered });
@@ -187,6 +176,33 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
         savedAt: r.savedAt ? r.savedAt.toISOString() : null
       }))
     });
+  });
+
+  // 5. POST /api/admin/exams/:id/speaking/retry-failed
+  fastify.post('/admin/exams/:id/speaking/retry-failed', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const failedRows = await db.select({ id: schema.spokenAnswers.id })
+      .from(schema.spokenAnswers)
+      .innerJoin(schema.attempts, eq(schema.spokenAnswers.attemptId, schema.attempts.id))
+      .where(and(
+        eq(schema.attempts.examId, id),
+        eq(schema.spokenAnswers.status, 'failed')
+      ));
+
+    let retriedCount = 0;
+    for (const row of failedRows) {
+      await db.update(schema.spokenAnswers)
+        .set({ status: 'pending', tries: 0, lockedAt: null })
+        .where(eq(schema.spokenAnswers.id, row.id));
+      retriedCount += 1;
+    }
+
+    if (retriedCount > 0 && getScorerBaseUrl()) {
+      scorerFetch(`/internal/scoring/${id}/start`, { method: 'POST', body: {}, timeoutMs: 8000 })
+        .catch(err => fastify.log.warn({ err }, 'Failed to wake scorer service for retry'));
+    }
+
+    return reply.send({ retriedCount });
   });
 
   // 4. PUT /api/admin/speaking/:spokenId/review

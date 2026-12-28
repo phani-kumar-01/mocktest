@@ -23,13 +23,6 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
     refetchInterval: 10000
   });
 
-  // Check Safe Exam Browser
-  const { data: browserCheck } = useQuery({
-    queryKey: ['browserCheck'],
-    queryFn: () => api.get('/student/browser-check'),
-    staleTime: 60000
-  });
-
   const handleStartExam = async (examId: string, title?: string, bypassMicCheck = false) => {
     if (homeState?.exam?.hasSpeaking && !micChecked && !bypassMicCheck) {
       setPendingStart({ examId, title });
@@ -37,31 +30,6 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
     }
     setStarting(true);
     setStartError(null);
-
-    // Enter fullscreen synchronously inside the click gesture so the browser
-    // allows it immediately without getting stuck on a second button prompt.
-    try {
-      const el = document.documentElement as any;
-      const lockKeys = () => {
-        const nav = navigator as any;
-        if (nav.keyboard && typeof nav.keyboard.lock === 'function') {
-          nav.keyboard.lock().catch(() => {});
-        }
-      };
-
-      if (!document.fullscreenElement && !(document as any).webkitFullscreenElement) {
-        if (el.requestFullscreen) {
-          el.requestFullscreen().then(lockKeys).catch(() => {});
-        } else if (el.webkitRequestFullscreen) {
-          el.webkitRequestFullscreen();
-          lockKeys();
-        }
-      } else {
-        lockKeys();
-      }
-    } catch {
-      // Ignore fullscreen/keyboard-lock errors on unsupported browsers
-    }
 
     try {
       // Stagger exam start with a random 0-5s jitter to avoid thundering-herd CPU spikes on Render free tier
@@ -71,9 +39,6 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
       onEnterExam(res.attemptId, title);
     } catch (err: any) {
       setStartError(err.message || 'Failed to start exam');
-      if (document.fullscreenElement && document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
-      }
     } finally {
       setStarting(false);
     }
@@ -135,37 +100,6 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
               </div>
             )}
 
-            {/* Safe Browser Status & Notice */}
-            <div className="bg-[#fcfafa] rounded-lg border border-red-100 p-4 text-left space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#2a2424] flex items-center">
-                  <span className="w-2 h-2 rounded-full bg-emerald-600 mr-1.5"></span>
-                  Safe Exam Browser Lockdown
-                </span>
-                {browserCheck?.isSeb ? (
-                  <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    SEB Client Verified
-                  </span>
-                ) : (
-                  <span className="text-[11px] font-medium text-neutral-600 bg-white px-2 py-0.5 rounded-full border border-red-100">
-                    In-Browser Safe Mode
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-neutral-500 leading-relaxed">
-                This exam enforces full-screen lockdown, window focus tracking, anti-copy protection, and tab-switch audit logs. Exiting full-screen or switching windows will trigger a proctor warning.
-              </p>
-              <div className="pt-1">
-                <a
-                  href={`/api/student/exams/${homeState.exam.id}/seb-config`}
-                  download
-                  className="btn-soft btn-sm"
-                >
-                  Download SEB Config
-                </a>
-              </div>
-            </div>
-
             {homeState.exam.canEnter ? (
               <button
                 onClick={() => handleStartExam(homeState.exam!.id, homeState.exam!.title)}
@@ -203,7 +137,7 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
             </p>
             <div className="flex items-center justify-center space-x-2 text-xs text-neutral-500">
               <span className="w-2 h-2 bg-brand-500 rounded-full animate-pulse"></span>
-              <span>Polling server every 5 seconds...</span>
+              <span>Polling server every 10 seconds...</span>
             </div>
           </div>
         )}

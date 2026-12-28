@@ -18,6 +18,12 @@ export interface LlmJudgeVerdict {
   pointResults: LlmJudgePointResult[];
 }
 
+export interface BatchJudgeItem {
+  id: string; // Real DB id (never sent to the LLM)
+  rollNo?: string | null; // Used only to derive anonymous 1-letter + 4-digit code (e.g. A0542)
+  transcript: string;
+}
+
 const DEFAULT_MODELS: Record<Exclude<LlmJudgeProvider, 'disabled'>, string> = {
   gemini: 'gemini-2.0-flash',
   groq: 'openai/gpt-oss-20b',
@@ -43,38 +49,80 @@ export function isLlmJudgeEnabled(): boolean {
 }
 
 /**
- * Optional Pass 2 judge for flagged/borderline/opposite-meaning spoken answers.
- * Supports free tiers: Google AI Studio (gemini), Groq (groq), and OpenRouter (openrouter).
- * Runs over HTTP (~0 MB RAM on Service 2) and returns null on any error/timeout
- * so the scorer always falls back gracefully to Pass 1 (MiniLM + teacher review).
+ * Generates collision-proof anonymous codes in the format: 1 uppercase letter + last 4 digits (e.g. A0542).
+ * Protects student privacy (no names/emails/full roll numbers sent) while preventing mixed answers in bulk batches.
  */
-export async function judgeTranscriptWithLlm(params: {
-  questionBody?: string;
-  transcript: string;
-  keyPoints: KeyPoint[];
-  timeoutMs?: number;
-}): Promise<LlmJudgeVerdict | null> {
-  const { provider, apiKey, model } = getLlmJudgeConfig();
-  if (provider === 'disabled' || !apiKey) return null;
-  if (!params.transcript.trim() || params.keyPoints.length === 0) return null;
+export function buildAnonymousBatchCodes(items: BatchJudgeItem[]): {
+  anonToReal: Map<string, string>;
+  codeById: Map<string, string>;
+} {
+  const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // excludes I/O for visual clarity
+  const used = new Set<string>();
+  const anonToReal = new Map<string, string>();
+  const codeById = new Map<string, string>();
 
-  const prompt = [
-    'You are a strict, fair exam grader. Grade the student spoken answer (which may have minor speech-to-text errors like a dropped keyword) ONLY against the rubric key points.',
-    'Watch carefully for OPPOSITE MEANING / NEGATION traps (e.g. saying "mutable" instead of "immutable", or "faster" instead of "slower").',
-    'Treat synonyms like "cannot be changed" and "immutable" as equivalent.',
-    'Return ONLY valid JSON matching this schema:',
-    '{"contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}',
-    '',
-    params.questionBody ? `Question: ${params.questionBody}` : '',
-    `Key points: ${JSON.stringify(params.keyPoints)}`,
-    `Student answer: ${params.transcript}`
-  ].filter(Boolean).join('\n');
+  items.forEach((item, idx) => {
+    const digitsOnly = String(item.rollNo || item.id).replace(/\D/g, '');
+    const last4 = (digitsOnly.slice(-4) || String(idx + 1)).padStart(4, '0');
+    let letterIdx = idx % LETTERS.length;
+    let code = `${LETTERS[letterIdx]}${last4}`;
+    let guard = 0;
+    while (used.has(code) && guard < LETTERS.length) {
+      letterIdx = (letterIdx + 1) % LETTERS.length;
+      code = `${LETTERS[letterIdx]}${last4}`;
+      guard += 1;
+    }
+    if (used.has(code)) {
+      code = `${LETTERS[letterIdx]}${last4}_${idx}`;
+    }
+    used.add(code);
+    anonToReal.set(code, item.id);
+    codeById.set(item.id, code);
+  });
+
+  return { anonToReal, codeById };
+}
+
+function normalizePointResults(
+  keyPoints: KeyPoint[],
+  rawPoints: unknown
+): { pointResults: LlmJudgePointResult[]; suggestedScore: number } {
+  const points = Array.isArray(rawPoints) ? rawPoints : [];
+  const pointResults: LlmJudgePointResult[] = keyPoints.map((kp, i) => {
+    const match = (points[i] as Record<string, unknown>) || {};
+    const status: 'covered' | 'partial' | 'missing' =
+      match.status === 'covered' || match.status === 'partial' ? match.status : 'missing';
+    const maxMarks = Number(kp.marks || 1);
+    const rawMarks = typeof match.marks === 'number' && Number.isFinite(match.marks)
+      ? Math.max(0, Math.min(maxMarks, match.marks))
+      : (status === 'covered' ? maxMarks : status === 'partial' ? maxMarks * 0.5 : 0);
+
+    return {
+      text: kp.text,
+      status,
+      marks: Number(rawMarks.toFixed(2)),
+      reason: typeof match.reason === 'string' ? match.reason.slice(0, 180) : ''
+    };
+  });
+
+  const suggestedScore = Number(pointResults.reduce((sum, p) => sum + p.marks, 0).toFixed(2));
+  return { pointResults, suggestedScore };
+}
+
+async function callLlmProvider(
+  prompt: string,
+  timeoutMs: number
+): Promise<{ status: number; json: Record<string, unknown> | null; provider: string; model: string }> {
+  const { provider, apiKey, model } = getLlmJudgeConfig();
+  if (provider === 'disabled' || !apiKey) {
+    return { status: 0, json: null, provider, model };
+  }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 12_000);
-
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let rawJsonText = '';
+    let status = 0;
 
     if (provider === 'gemini') {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -84,20 +132,18 @@ export async function judgeTranscriptWithLlm(params: {
         signal: controller.signal,
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0,
-            responseMimeType: 'application/json'
-          }
+          generationConfig: { temperature: 0, responseMimeType: 'application/json' }
         })
       });
-      if (!res.ok) return null;
-      const data = (await res.json()) as any;
-      rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } else if (provider === 'groq' || provider === 'openrouter') {
+      status = res.status;
+      if (res.ok) {
+        const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      }
+    } else {
       const endpoint = provider === 'groq'
         ? 'https://api.groq.com/openai/v1/chat/completions'
         : 'https://openrouter.ai/api/v1/chat/completions';
-
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
@@ -106,7 +152,6 @@ export async function judgeTranscriptWithLlm(params: {
         headers['HTTP-Referer'] = process.env.APP_URL || 'https://elite-mock-test.local';
         headers['X-Title'] = 'Elite Mock Test Scorer';
       }
-
       const res = await fetch(endpoint, {
         method: 'POST',
         headers,
@@ -118,63 +163,55 @@ export async function judgeTranscriptWithLlm(params: {
           messages: [{ role: 'user', content: prompt }]
         })
       });
-      if (!res.ok) return null;
-      const data = (await res.json()) as any;
-      rawJsonText = data?.choices?.[0]?.message?.content || '';
+      status = res.status;
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        rawJsonText = data?.choices?.[0]?.message?.content || '';
+      }
     }
 
-    if (!rawJsonText.trim()) return null;
+    if (!rawJsonText.trim()) return { status, json: null, provider, model };
     const cleaned = rawJsonText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    const parsed = JSON.parse(cleaned);
-    const points = Array.isArray(parsed.points) ? parsed.points : [];
-
-    const normalizedPoints: LlmJudgePointResult[] = params.keyPoints.map((kp, i) => {
-      const match = points[i] || {};
-      const status: 'covered' | 'partial' | 'missing' =
-        match.status === 'covered' || match.status === 'partial' ? match.status : 'missing';
-      const maxMarks = Number(kp.marks || 1);
-      const rawMarks = typeof match.marks === 'number' && Number.isFinite(match.marks)
-        ? Math.max(0, Math.min(maxMarks, match.marks))
-        : (status === 'covered' ? maxMarks : status === 'partial' ? maxMarks * 0.5 : 0);
-
-      return {
-        text: kp.text,
-        status,
-        marks: Number(rawMarks.toFixed(2)),
-        reason: typeof match.reason === 'string' ? match.reason.slice(0, 180) : ''
-      };
-    });
-
-    const suggestedScore = Number(
-      normalizedPoints.reduce((sum, p) => sum + p.marks, 0).toFixed(2)
-    );
-
-    return {
-      provider,
-      model,
-      contradiction: Boolean(parsed.contradiction),
-      shortFeedback: typeof parsed.shortFeedback === 'string' ? parsed.shortFeedback.slice(0, 220) : '',
-      suggestedScore,
-      pointResults: normalizedPoints
-    };
+    return { status, json: JSON.parse(cleaned) as Record<string, unknown>, provider, model };
   } catch {
-    return null;
+    return { status: 0, json: null, provider, model };
   } finally {
     clearTimeout(timer);
   }
 }
 
-export interface BatchJudgeItem {
-  id: string; // Real DB id (never sent to the LLM; mapped to anonymous s1..sN)
+export async function judgeTranscriptWithLlm(params: {
+  questionBody?: string;
   transcript: string;
+  keyPoints: KeyPoint[];
+  timeoutMs?: number;
+}): Promise<LlmJudgeVerdict | null> {
+  if (!isLlmJudgeEnabled() || !params.transcript.trim() || params.keyPoints.length === 0) return null;
+
+  const prompt = [
+    'You are a strict, fair exam grader. Grade the student spoken answer (may have minor STT errors like a dropped keyword) ONLY against the rubric key points.',
+    'Watch carefully for OPPOSITE MEANING / NEGATION traps (e.g. "mutable" instead of "immutable", "faster" instead of "slower").',
+    'Treat synonyms like "cannot be changed" and "immutable" as equivalent.',
+    'Return ONLY valid JSON: {"contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}',
+    params.questionBody ? `Question: ${params.questionBody}` : '',
+    `Key points: ${JSON.stringify(params.keyPoints)}`,
+    `Student answer: ${params.transcript}`
+  ].filter(Boolean).join('\n');
+
+  const { json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 12_000);
+  if (!json) return null;
+
+  const { pointResults, suggestedScore } = normalizePointResults(params.keyPoints, json.points);
+  return {
+    provider,
+    model,
+    contradiction: Boolean(json.contradiction),
+    shortFeedback: typeof json.shortFeedback === 'string' ? json.shortFeedback.slice(0, 220) : '',
+    suggestedScore,
+    pointResults
+  };
 }
 
-/**
- * Grade many student answers for ONE question in large batched calls (default 50/call).
- * Uses anonymous short IDs (s1..sN) to save output tokens and protect student privacy,
- * verifies every ID is returned, and retries missing IDs once in smaller chunks.
- * Safe fallback: returns verdicts only for successfully graded items.
- */
 export async function judgeBatchWithLlm(params: {
   questionBody?: string;
   keyPoints: KeyPoint[];
@@ -183,9 +220,7 @@ export async function judgeBatchWithLlm(params: {
   timeoutMs?: number;
 }): Promise<Map<string, LlmJudgeVerdict>> {
   const results = new Map<string, LlmJudgeVerdict>();
-  const { provider, apiKey, model } = getLlmJudgeConfig();
-  if (provider === 'disabled' || !apiKey) return results;
-  if (params.keyPoints.length === 0 || params.items.length === 0) return results;
+  if (!isLlmJudgeEnabled() || params.keyPoints.length === 0 || params.items.length === 0) return results;
 
   const nonEmpty = params.items.filter(i => i.transcript.trim().length > 0);
   if (nonEmpty.length === 0) return results;
@@ -193,142 +228,55 @@ export async function judgeBatchWithLlm(params: {
   const batchSize = Math.max(1, Math.min(params.batchSize ?? 50, 200));
 
   async function callChunk(chunk: BatchJudgeItem[], allowRetry: boolean): Promise<void> {
-    const anonToReal = new Map<string, string>();
-    const payloadAnswers = chunk.map((item, idx) => {
-      const anonId = `s${idx + 1}`;
-      anonToReal.set(anonId, item.id);
-      return { id: anonId, answer: item.transcript.trim() };
-    });
+    const { anonToReal, codeById } = buildAnonymousBatchCodes(chunk);
+    const payloadAnswers = chunk.map(item => ({
+      id: codeById.get(item.id)!,
+      answer: item.transcript.trim()
+    }));
 
     const prompt = [
-      'You are a strict, fair exam grader. Grade EACH student answer (may contain minor speech-to-text errors like a dropped keyword) ONLY against the rubric key points.',
-      'Watch carefully for OPPOSITE MEANING / NEGATION traps (e.g. "mutable" instead of "immutable", "faster" instead of "slower").',
-      'Treat synonyms like "cannot be changed" and "immutable" as equivalent.',
-      'Return ONLY valid JSON matching this exact schema, with one entry per input id:',
-      '{"results": [{"id": "s1", "contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}]}',
-      '',
+      'You are a strict, fair exam grader. Grade EACH student answer (may contain minor STT errors) ONLY against the rubric key points.',
+      'Each answer has a unique ID (1 uppercase letter + 4 digits, e.g. A0542). Return that EXACT ID for every answer so results never mix.',
+      'Watch carefully for OPPOSITE MEANING / NEGATION traps.',
+      'Return ONLY valid JSON: {"results": [{"id": "A0542", "contradiction": boolean, "shortFeedback": string, "points": [{"text": string, "status": "covered"|"partial"|"missing", "marks": number, "reason": string}]}]}',
       params.questionBody ? `Question: ${params.questionBody}` : '',
       `Key points: ${JSON.stringify(params.keyPoints)}`,
       `Student answers: ${JSON.stringify(payloadAnswers)}`
     ].filter(Boolean).join('\n');
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 45_000);
+    const { status, json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 45_000);
 
-    try {
-      let rawJsonText = '';
-      let status = 200;
+    if (status === 429 && allowRetry) {
+      await new Promise(r => setTimeout(r, 15_000));
+      await callChunk(chunk, false);
+      return;
+    }
+    if (!json) return;
 
-      if (provider === 'gemini') {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: {
-              temperature: 0,
-              responseMimeType: 'application/json'
-            }
-          })
-        });
-        status = res.status;
-        if (res.ok) {
-          const data = (await res.json()) as any;
-          rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        }
-      } else {
-        const endpoint = provider === 'groq'
-          ? 'https://api.groq.com/openai/v1/chat/completions'
-          : 'https://openrouter.ai/api/v1/chat/completions';
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`
-        };
-        if (provider === 'openrouter') {
-          headers['HTTP-Referer'] = process.env.APP_URL || 'https://elite-mock-test.local';
-          headers['X-Title'] = 'Elite Mock Test Scorer';
-        }
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          signal: controller.signal,
-          body: JSON.stringify({
-            model,
-            temperature: 0,
-            response_format: { type: 'json_object' },
-            messages: [{ role: 'user', content: prompt }]
-          })
-        });
-        status = res.status;
-        if (res.ok) {
-          const data = (await res.json()) as any;
-          rawJsonText = data?.choices?.[0]?.message?.content || '';
+    const rows = Array.isArray(json.results) ? json.results : [];
+    for (const rawRow of rows) {
+      const row = rawRow as Record<string, unknown>;
+      const realId = anonToReal.get(String(row?.id || ''));
+      if (!realId) continue;
+
+      const { pointResults, suggestedScore } = normalizePointResults(params.keyPoints, row.points);
+      results.set(realId, {
+        provider,
+        model,
+        contradiction: Boolean(row.contradiction),
+        shortFeedback: typeof row.shortFeedback === 'string' ? row.shortFeedback.slice(0, 220) : '',
+        suggestedScore,
+        pointResults
+      });
+    }
+
+    if (allowRetry) {
+      const missing = chunk.filter(item => !results.has(item.id));
+      if (missing.length > 0 && missing.length < chunk.length) {
+        for (let i = 0; i < missing.length; i += 15) {
+          await callChunk(missing.slice(i, i + 15), false);
         }
       }
-
-      if (status === 429 && allowRetry) {
-        clearTimeout(timer);
-        await new Promise(r => setTimeout(r, 15_000));
-        await callChunk(chunk, false);
-        return;
-      }
-      if (!rawJsonText.trim()) return;
-
-      const cleaned = rawJsonText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-      const parsed = JSON.parse(cleaned);
-      const rows = Array.isArray(parsed.results) ? parsed.results : [];
-
-      for (const row of rows) {
-        const realId = anonToReal.get(String(row?.id || ''));
-        if (!realId) continue;
-
-        const points = Array.isArray(row.points) ? row.points : [];
-        const normalizedPoints: LlmJudgePointResult[] = params.keyPoints.map((kp, i) => {
-          const match = points[i] || {};
-          const pStatus: 'covered' | 'partial' | 'missing' =
-            match.status === 'covered' || match.status === 'partial' ? match.status : 'missing';
-          const maxMarks = Number(kp.marks || 1);
-          const rawMarks = typeof match.marks === 'number' && Number.isFinite(match.marks)
-            ? Math.max(0, Math.min(maxMarks, match.marks))
-            : (pStatus === 'covered' ? maxMarks : pStatus === 'partial' ? maxMarks * 0.5 : 0);
-
-          return {
-            text: kp.text,
-            status: pStatus,
-            marks: Number(rawMarks.toFixed(2)),
-            reason: typeof match.reason === 'string' ? match.reason.slice(0, 180) : ''
-          };
-        });
-
-        const suggestedScore = Number(
-          normalizedPoints.reduce((sum, p) => sum + p.marks, 0).toFixed(2)
-        );
-
-        results.set(realId, {
-          provider,
-          model,
-          contradiction: Boolean(row.contradiction),
-          shortFeedback: typeof row.shortFeedback === 'string' ? row.shortFeedback.slice(0, 220) : '',
-          suggestedScore,
-          pointResults: normalizedPoints
-        });
-      }
-
-      // Retry any dropped/missing IDs once in smaller sub-batches (max 15)
-      if (allowRetry) {
-        const missing = chunk.filter(item => !results.has(item.id));
-        if (missing.length > 0 && missing.length < chunk.length) {
-          for (let i = 0; i < missing.length; i += 15) {
-            await callChunk(missing.slice(i, i + 15), false);
-          }
-        }
-      }
-    } catch {
-      // Safe fallback: caller keeps Pass 1 MiniLM score for any ungraded items
-    } finally {
-      clearTimeout(timer);
     }
   }
 

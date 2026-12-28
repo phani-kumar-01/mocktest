@@ -959,21 +959,14 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // 7. GET /api/admin/exams/:id/analytics (delegates to Service 2 when configured)
   fastify.get('/admin/exams/:id/analytics', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
 
-    if (scorerUrl) {
-      try {
-        const res = await fetch(`${scorerUrl}/internal/analysis/${id}`, {
-          headers: process.env.SCORER_API_KEY
-            ? { 'x-scorer-key': process.env.SCORER_API_KEY }
-            : {}
-        });
-        if (res.ok) {
-          return reply.send(await res.json());
-        }
-      } catch (err) {
-        fastify.log.warn({ err }, 'Scorer analytics unreachable, falling back to local compute');
+    try {
+      const res = await scorerFetch(`/internal/analysis/${id}`, { timeoutMs: 8000 });
+      if (res && res.ok) {
+        return reply.send(await res.json());
       }
+    } catch (err) {
+      fastify.log.warn({ err }, 'Scorer analytics unreachable, falling back to local compute');
     }
 
     const analytics = await computePostExamAnalytics(id);
@@ -982,6 +975,7 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 };
 
 import { computePostExamAnalytics } from './analytics.js';
+import { scorerFetch } from '../../lib/scorer-client.js';
 
 export const autoPrefix = '/api';
 export default resultsRoutes;

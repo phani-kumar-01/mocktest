@@ -1,7 +1,8 @@
 import { useStudentExamStore } from './store.js';
+import { hasSavedTypingAnswer } from './TypingPanel.js';
 
 export default function QuestionPalette() {
-  const { questions, currentIndex, answers, marked, setCurrentIndex } = useStudentExamStore();
+  const { attemptId, questions, currentIndex, answers, spokenAnswers, marked, setCurrentIndex } = useStudentExamStore();
 
   return (
     <div className="bg-white border-l border-red-100 w-80 flex flex-col h-full text-[#2a2424]">
@@ -31,7 +32,12 @@ export default function QuestionPalette() {
       <div className="flex-1 overflow-y-auto p-4">
         <div className="grid grid-cols-5 gap-2">
           {questions.map((q, idx) => {
-            const hasAnswer = answers[q.qid] != null;
+            const hasAnswer =
+              q.type === 'speak'
+                ? Boolean(spokenAnswers[q.qid])
+                : q.type === 'typing'
+                ? hasSavedTypingAnswer(attemptId, q.qid)
+                : answers[q.qid] != null;
             const isMarked = marked.has(q.qid);
             const isCurrent = idx === currentIndex;
 
