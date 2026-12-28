@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import ExamPreviewModal from './ExamPreviewModal.js';
+import EditExamModal from './EditExamModal.js';
 
 export default function ExamsView() {
   const navigate = useNavigate();
@@ -11,6 +12,9 @@ export default function ExamsView() {
   const [extendMinutes, setExtendMinutes] = useState(10);
   const [restartModalExam, setRestartModalExam] = useState<any | null>(null);
   const [previewModalExam, setPreviewModalExam] = useState<any | null>(null);
+  const [editModalExam, setEditModalExam] = useState<any | null>(null);
+  const [examSearch, setExamSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'draft' | 'live' | 'ended'>('all');
   const [restartMode, setRestartMode] = useState<'separate' | 'merge'>('separate');
   const [restartTitle, setRestartTitle] = useState('');
   const [isRestarting, setIsRestarting] = useState(false);
@@ -217,6 +221,36 @@ export default function ExamsView() {
         </button>
       </div>
 
+      {/* Search & Status Filter */}
+      <div className="bg-white p-4 rounded-xl border border-red-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <input
+          type="text"
+          value={examSearch}
+          onChange={e => setExamSearch(e.target.value)}
+          placeholder="Search exams by title or subject..."
+          className="w-full sm:max-w-sm px-3.5 py-2 border border-red-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-100 focus:border-brand-500"
+        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['all', 'draft', 'live', 'ended'] as const).map(st => {
+            const count = st === 'all' ? exams.length : exams.filter((e: any) => e.status === st).length;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold border capitalize transition-colors ${
+                  statusFilter === st
+                    ? 'bg-brand-600 text-white border-brand-600'
+                    : 'bg-white text-neutral-700 border-red-200 hover:bg-red-50'
+                }`}
+              >
+                {st} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Exam List Cards */}
       <div className="space-y-4">
         {isLoading ? (
@@ -226,7 +260,17 @@ export default function ExamsView() {
             No exams created yet. Click "New Exam" and upload an MCQ Excel sheet to begin.
           </div>
         ) : (
-          exams.map((exam: any) => {
+          exams
+            .filter((exam: any) => {
+              if (statusFilter !== 'all' && exam.status !== statusFilter) return false;
+              const q = examSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                String(exam.title || '').toLowerCase().includes(q) ||
+                String(exam.subject || '').toLowerCase().includes(q)
+              );
+            })
+            .map((exam: any) => {
             const isLive = exam.status === 'live';
             const isDraft = exam.status === 'draft';
             const isEnded = exam.status === 'ended';
@@ -329,6 +373,13 @@ export default function ExamsView() {
                     </button>
 
                     <button
+                      onClick={() => setEditModalExam(exam)}
+                      className="btn-secondary btn-sm"
+                    >
+                      Edit
+                    </button>
+
+                    <button
                       onClick={() => navigate(`/admin/monitor?examId=${exam.id}`)}
                       className="btn-secondary btn-sm"
                     >
@@ -378,6 +429,15 @@ export default function ExamsView() {
         <ExamPreviewModal
           exam={previewModalExam}
           onClose={() => setPreviewModalExam(null)}
+        />
+      )}
+
+      {/* Edit Exam Settings Modal */}
+      {editModalExam && (
+        <EditExamModal
+          exam={editModalExam}
+          onClose={() => setEditModalExam(null)}
+          onSaved={() => refetchExams()}
         />
       )}
 
@@ -607,14 +667,13 @@ export default function ExamsView() {
 
                   <div>
                     <input
-                      required
                       type="file"
                       accept=".xlsx"
                       onChange={handleFileChange}
                       className="w-full text-xs text-neutral-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand-600 file:text-white hover:file:bg-brand-700 file:transition-colors file:cursor-pointer cursor-pointer"
                     />
                     <p className="text-[11px] text-neutral-400 mt-2">
-                      Columns: topic, subtopic, question, code, code_lang, option_a..d, correct (A/B/C/D), marks, negative, explanation.
+                      Optional: leave blank to create an empty draft and upload questions later. Columns: topic, subtopic, question, code, code_lang, option_a..d, correct (A/B/C/D), marks, negative, explanation.
                     </p>
                   </div>
                 </div>

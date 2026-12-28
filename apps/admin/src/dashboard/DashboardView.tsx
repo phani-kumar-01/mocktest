@@ -11,6 +11,12 @@ export default function DashboardView() {
     queryFn: () => api.get('/admin/exams')
   });
 
+  const { data: scorerHealth } = useQuery({
+    queryKey: ['adminDashboardScorerHealth'],
+    queryFn: () => api.get('/admin/scorer/health'),
+    refetchInterval: 30000
+  });
+
   const [selectedExamId, setSelectedExamId] = useState<string>('');
 
   useEffect(() => {
@@ -43,7 +49,20 @@ export default function DashboardView() {
       {/* Header + Exam Selector */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-red-100 pb-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#2a2424] tracking-tight">Exam Overview</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold text-[#2a2424] tracking-tight">Exam Overview</h1>
+            {scorerHealth && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  scorerHealth.reachable || scorerHealth.status === 'ok'
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-800 border-amber-200'
+                }`}
+              >
+                Scorer: {scorerHealth.reachable || scorerHealth.status === 'ok' ? 'Online' : 'Standby'}
+              </span>
+            )}
+          </div>
           <p className="text-neutral-500 text-sm mt-1">All analytics and live metrics scoped per exam</p>
         </div>
 
@@ -102,6 +121,26 @@ export default function DashboardView() {
                 }
               >
                 Open Proctoring
+              </button>
+              <button
+                onClick={() => navigate(`/admin/speaking?examId=${selectedExam.id}`)}
+                className={
+                  selectedExam.status === 'live'
+                    ? 'btn btn-md bg-white/15 hover:bg-white/25 text-white border border-white/30'
+                    : 'btn-secondary btn-md'
+                }
+              >
+                Speaking Review
+              </button>
+              <button
+                onClick={() => navigate(`/admin/mail?examId=${selectedExam.id}`)}
+                className={
+                  selectedExam.status === 'live'
+                    ? 'btn btn-md bg-white/15 hover:bg-white/25 text-white border border-white/30'
+                    : 'btn-secondary btn-md'
+                }
+              >
+                Mail
               </button>
               <button
                 onClick={() => navigate(`/admin/results?examId=${selectedExam.id}`)}

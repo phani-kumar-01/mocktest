@@ -777,6 +777,45 @@ const adminExamsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =>
     });
   });
 
+  // 13b. PUT /api/admin/students/:id
+  fastify.put('/admin/students/:id', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const body = (request.body || {}) as {
+      name?: string;
+      email?: string | null;
+      batch?: string;
+      active?: boolean;
+    };
+
+    const [existing] = await db.select().from(schema.students).where(eq(schema.students.id, id)).limit(1);
+    if (!existing) throw new AppError(404, 'NOT_FOUND', 'Student not found');
+
+    const patch: Partial<typeof schema.students.$inferInsert> = {};
+    if (typeof body.name === 'string' && body.name.trim()) patch.name = body.name.trim();
+    if (body.email !== undefined) patch.email = body.email && body.email.trim() ? body.email.trim() : null;
+    if (typeof body.batch === 'string' && body.batch.trim()) patch.batch = body.batch.trim();
+    if (typeof body.active === 'boolean') patch.active = body.active;
+
+    if (Object.keys(patch).length === 0) {
+      throw new AppError(400, 'EMPTY_UPDATE', 'No fields provided to update');
+    }
+
+    const [updated] = await db
+      .update(schema.students)
+      .set(patch)
+      .where(eq(schema.students.id, id))
+      .returning({
+        id: schema.students.id,
+        rollNo: schema.students.rollNo,
+        name: schema.students.name,
+        email: schema.students.email,
+        batch: schema.students.batch,
+        active: schema.students.active
+      });
+
+    return reply.send(updated);
+  });
+
   // 14. POST /api/admin/students/:id/reset-password
   fastify.post('/admin/students/:id/reset-password', async (request, reply) => {
     const { id } = request.params as { id: string };

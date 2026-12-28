@@ -14,7 +14,7 @@ interface ReviewItem {
   questionType: string;
   topic: string;
   maxMarks: number;
-  keyPoints: { text: string; marks: number }[] | null;
+  keyPoints: { text: string; marks: number; alternatives?: string[] }[] | null;
   transcript: string;
   originalTranscript?: string | null;
   editedTranscript?: string | null;
@@ -651,6 +651,18 @@ export default function SpeakingReviewView() {
                               {match && (
                                 <div className="text-[11px] text-neutral-500">
                                   {match.status} &bull; sim {match.similarity}
+                                </div>
+                              )}
+                              {Array.isArray(kp.alternatives) && kp.alternatives.length > 0 && (
+                                <div className="pt-1 mt-1 border-t border-red-100/70 space-y-0.5">
+                                  <span className="block text-[10px] font-semibold uppercase text-purple-700">
+                                    Accepted Alternatives
+                                  </span>
+                                  {kp.alternatives.map((alt, ai) => (
+                                    <p key={ai} className="text-[11px] text-neutral-600 leading-snug">
+                                      &bull; {alt}
+                                    </p>
+                                  ))}
                                 </div>
                               )}
                             </div>

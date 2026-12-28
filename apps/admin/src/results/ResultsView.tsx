@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams, Link } from 'react-router-dom';
-import { api } from '../lib/api.js';
+import { api, apiUrl } from '../lib/api.js';
 import MailDispatchView from '../mail/MailDispatchView.js';
 import {
   BarChart,
@@ -206,7 +206,7 @@ export default function ResultsView() {
             </button>
 
             <a
-              href={`/api/admin/exams/${selectedExamId}/export.xlsx`}
+              href={apiUrl(`/admin/exams/${selectedExamId}/export.xlsx`)}
               download
               className="btn-secondary btn-md"
             >
@@ -219,6 +219,13 @@ export default function ResultsView() {
             >
               Scoring
             </button>
+
+            <Link
+              to={`/admin/mail?examId=${selectedExamId}`}
+              className="btn-secondary btn-md"
+            >
+              Mail Dispatch
+            </Link>
 
             <button
               onClick={handlePublishMails}
@@ -635,7 +642,7 @@ export default function ResultsView() {
               </div>
               <div className="flex items-center space-x-2">
                 <a
-                  href={`/api/admin/exams/${selectedExamId}/students/${selectedStudentId}/report.pdf`}
+                  href={apiUrl(`/admin/exams/${selectedExamId}/students/${selectedStudentId}/report.pdf`)}
                   target="_blank"
                   rel="noreferrer"
                   className="btn-primary btn-sm"

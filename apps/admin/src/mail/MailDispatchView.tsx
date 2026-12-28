@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { api } from '../lib/api.js';
+import { api, apiUrl } from '../lib/api.js';
 
 export default function MailDispatchView() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -482,7 +482,7 @@ export default function MailDispatchView() {
                           </button>
 
                           <a
-                            href={`/api/admin/exams/${selectedExamId}/students/${s.studentId}/report.pdf`}
+                            href={apiUrl(`/admin/exams/${selectedExamId}/students/${s.studentId}/report.pdf`)}
                             target="_blank"
                             rel="noreferrer"
                             className="btn-secondary btn-sm"
