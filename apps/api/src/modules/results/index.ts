@@ -955,7 +955,33 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 
     return reply.send({ success: true, message: 'Scoring settings updated and results recomputed' });
   });
+
+  // 7. GET /api/admin/exams/:id/analytics (delegates to Service 2 when configured)
+  fastify.get('/admin/exams/:id/analytics', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
+
+    if (scorerUrl) {
+      try {
+        const res = await fetch(`${scorerUrl}/internal/analysis/${id}`, {
+          headers: process.env.SCORER_API_KEY
+            ? { 'x-scorer-key': process.env.SCORER_API_KEY }
+            : {}
+        });
+        if (res.ok) {
+          return reply.send(await res.json());
+        }
+      } catch (err) {
+        fastify.log.warn({ err }, 'Scorer analytics unreachable, falling back to local compute');
+      }
+    }
+
+    const analytics = await computePostExamAnalytics(id);
+    return reply.send(analytics);
+  });
 };
+
+import { computePostExamAnalytics } from './analytics.js';
 
 export const autoPrefix = '/api';
 export default resultsRoutes;

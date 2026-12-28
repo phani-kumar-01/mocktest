@@ -7,11 +7,11 @@ const failureRate = new Rate('failure_rate');
 
 export const options = {
   stages: [
-    { duration: '30s', target: 50 },
-    { duration: '1m', target: 150 },
-    { duration: '2m', target: 300 },
-    { duration: '1m', target: 300 },
-    { duration: '30s', target: 0 },
+    { duration: '20s', target: 20 },
+    { duration: '40s', target: 60 },
+    { duration: '1m', target: 70 },
+    { duration: '40s', target: 70 },
+    { duration: '20s', target: 0 },
   ],
   thresholds: {
     'http_req_duration{name:save}': ['p(95)<500'],
@@ -22,9 +22,10 @@ export const options = {
 
 const BASE_URL = __ENV.TARGET_URL || 'http://localhost:3000';
 const EXAM_ID = __ENV.EXAM_ID || 'exam-placeholder-id';
+const BATCH_MODE = __ENV.BATCH_MODE === 'true';
 
 export default function () {
-  const vuId = (__VU % 300) + 1;
+  const vuId = (__VU % 70) + 1;
   const rollNo = `CS21${vuId.toString().padStart(3, '0')}`;
   const password = rollNo;
 

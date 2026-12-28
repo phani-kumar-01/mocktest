@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const OptionKeySchema = z.enum(['a', 'b', 'c', 'd']);
 export type OptionKey = z.infer<typeof OptionKeySchema>;
 
-export const QuestionTypeSchema = z.enum(['mcq', 'speak', 'choose_explain']);
+export const QuestionTypeSchema = z.enum(['mcq', 'speak', 'choose_explain', 'typing']);
 export type QuestionType = z.infer<typeof QuestionTypeSchema>;
 
 export const KeyPointSchema = z.object({

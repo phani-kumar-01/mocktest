@@ -153,6 +153,8 @@ export const spokenAnswers = pgTable('spoken_answers', {
   attemptId: uuid('attempt_id').notNull().references(() => attempts.id, { onDelete: 'cascade' }),
   questionId: uuid('question_id').notNull().references(() => examQuestions.id, { onDelete: 'cascade' }),
   transcript: text('transcript').default(''),
+  originalTranscript: text('original_transcript'),
+  editedTranscript: text('edited_transcript'),
   audioKey: text('audio_key'),
   durationMs: integer('duration_ms'),
   sttError: text('stt_error'),
@@ -223,3 +225,19 @@ export const auditLog = pgTable('audit_log', {
   details: jsonb('details'),
   at: timestamp('at', { withTimezone: true }).defaultNow()
 });
+
+export const typingAnswers = pgTable('typing_answers', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  attemptId: uuid('attempt_id').notNull().references(() => attempts.id, { onDelete: 'cascade' }),
+  questionId: uuid('question_id').notNull().references(() => examQuestions.id, { onDelete: 'cascade' }),
+  typedText: text('typed_text').notNull().default(''),
+  durationMs: integer('duration_ms').notNull().default(0),
+  backspaceCount: integer('backspace_count').notNull().default(0),
+  wpm: numeric('wpm').notNull().default('0'),
+  accuracyPct: numeric('accuracy_pct').notNull().default('0'),
+  mistakes: jsonb('mistakes').default([]),
+  savedAt: timestamp('saved_at', { withTimezone: true }).defaultNow()
+}, (table) => ({
+  attemptQuestionUnique: unique().on(table.attemptId, table.questionId),
+  attemptIdx: index('typing_answers_attempt_id_idx').on(table.attemptId)
+}));

@@ -29,7 +29,22 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .set({ scoringActive: true })
       .where(eq(schema.exams.id, id));
 
-    return reply.send({ started: true, examId: id });
+    // Wake dedicated Service 2 (Scorer & Analytics) if configured
+    const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
+    let scorerWakeTriggered = false;
+    if (scorerUrl) {
+      scorerWakeTriggered = true;
+      fetch(`${scorerUrl}/internal/scoring/${id}/start`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(process.env.SCORER_API_KEY ? { 'x-scorer-key': process.env.SCORER_API_KEY } : {})
+        },
+        body: '{}'
+      }).catch(err => fastify.log.warn({ err }, 'Failed to wake scorer service'));
+    }
+
+    return reply.send({ started: true, examId: id, scorerWakeTriggered });
   });
 
   // 2. GET /api/admin/exams/:id/speaking/scoring-status
@@ -115,9 +130,23 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .innerJoin(schema.examQuestions, eq(schema.spokenAnswers.questionId, schema.examQuestions.id))
       .where(eq(schema.attempts.examId, id));
 
+    // Sort risk-first so teachers review contradictions/flags before clean clears
+    const riskScore = (r: (typeof rows)[number]) => {
+      if (r.status === 'final') return 4;
+      const flags: string[] = Array.isArray((r.pointResults as any)?.flags) ? (r.pointResults as any).flags : [];
+      if (flags.some(f => ['contradiction', 'empty_transcript', 'stt_error', 'opposing_term', 'negation', 'borderline'].includes(f))) return 0;
+      if (flags.length > 0) return 1;
+      const max = Number(r.maxMarks || 1);
+      const sug = r.suggestedScore != null ? Number(r.suggestedScore) : 0;
+      if (sug < max) return 2;
+      return 3;
+    };
+
+    const sortedReviews = [...rows].sort((a, b) => riskScore(a) - riskScore(b));
+
     return reply.send({
       examId: id,
-      reviews: rows.map(r => ({
+      reviews: sortedReviews.map(r => ({
         ...r,
         maxMarks: Number(r.maxMarks || 1),
         suggestedScore: r.suggestedScore != null ? Number(r.suggestedScore) : null,

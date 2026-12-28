@@ -10,6 +10,7 @@
     "dev:worker": "tsx watch src/worker.ts",
     "start": "node dist/server.js",
     "start:worker": "node dist/worker.js",
+    "start:scorer": "node dist/scorer-server.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "seed": "tsx ../../scripts/seed.ts"

@@ -94,6 +94,15 @@ interface StudentExamStore {
 
 const MAX_WARNINGS = 3;
 const VIOLATION_DEBOUNCE_MS = 1500;
+const BATCH_FLUSH_INTERVAL_MS = 15_000;
+let batchFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearBatchTimer() {
+  if (batchFlushTimer) {
+    clearTimeout(batchFlushTimer);
+    batchFlushTimer = null;
+  }
+}
 
 export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
   attemptId: null,
@@ -179,8 +188,8 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
     const { attemptId, answers, retryQueue } = get();
     // Toggle: if clicking already selected, clear it
     const newChosen = answers[qid] === key ? null : key;
-    
-    // Optimistic UI update
+
+    // Optimistic UI update + immediate localStorage persistence
     const updatedAnswers = { ...answers, [qid]: newChosen };
     set({ answers: updatedAnswers, saveStatus: 'saving' });
 
@@ -191,49 +200,51 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
 
     if (!attemptId) return;
 
-    try {
-      const res = await api.put(`/student/attempts/${attemptId}/answers/${qid}`, { chosen: newChosen });
-      // Only remove from queue if no newer selection for this question was queued meanwhile
-      const remainingQueue = get().retryQueue.filter(q => !(q.qid === qid && q.ts <= queueItem.ts));
-      set({
-        saveStatus: remainingQueue.length > 0 ? 'saving' : 'saved',
-        retryQueue: remainingQueue,
-        remainingSeconds: res.remainingSeconds != null ? res.remainingSeconds : get().remainingSeconds
-      });
-      writeQueue(attemptId, remainingQueue);
-    } catch (err) {
-      // Keep in queue, mark offline
-      set({ saveStatus: 'offline' });
+    // Schedule a single batched flush every 15s (~4 req/s for 60 students) instead of 1 request per click
+    if (!batchFlushTimer) {
+      batchFlushTimer = setTimeout(() => {
+        batchFlushTimer = null;
+        get().flushQueue();
+      }, BATCH_FLUSH_INTERVAL_MS);
     }
   },
 
   flushQueue: async () => {
+    clearBatchTimer();
     const { attemptId, retryQueue } = get();
     if (!attemptId || retryQueue.length === 0) return;
 
     set({ saveStatus: 'saving' });
     const currentQueue = [...retryQueue];
-    const flushedMap = new Map<string, number>();
+    const flushedTsMap = new Map<string, number>();
+    const payload = currentQueue.map(item => {
+      flushedTsMap.set(item.qid, item.ts);
+      return { qid: item.qid, chosen: item.chosen };
+    });
 
-    for (const item of currentQueue) {
-      try {
-        await api.put(`/student/attempts/${attemptId}/answers/${item.qid}`, { chosen: item.chosen });
-        flushedMap.set(item.qid, item.ts);
-      } catch (err) {
-        set({ saveStatus: 'offline' });
-        return;
+    try {
+      const res = await api.put(`/student/attempts/${attemptId}/answers/batch`, { answers: payload });
+      const remaining = get().retryQueue.filter(q => {
+        const flushedTs = flushedTsMap.get(q.qid);
+        return flushedTs === undefined || q.ts > flushedTs;
+      });
+      set({
+        retryQueue: remaining,
+        saveStatus: remaining.length === 0 && get().pendingSpokenQids.length === 0 ? 'saved' : 'saving',
+        remainingSeconds: res?.remainingSeconds != null ? res.remainingSeconds : get().remainingSeconds
+      });
+      writeQueue(attemptId, remaining);
+
+      // If more answers arrived mid-flight, schedule another flush
+      if (remaining.length > 0 && !batchFlushTimer) {
+        batchFlushTimer = setTimeout(() => {
+          batchFlushTimer = null;
+          get().flushQueue();
+        }, BATCH_FLUSH_INTERVAL_MS);
       }
+    } catch {
+      set({ saveStatus: 'offline' });
     }
-
-    const remaining = get().retryQueue.filter(q => {
-      const flushedTs = flushedMap.get(q.qid);
-      return flushedTs === undefined || q.ts > flushedTs;
-    });
-    set({
-      retryQueue: remaining,
-      saveStatus: remaining.length === 0 ? 'saved' : 'offline'
-    });
-    writeQueue(attemptId, remaining);
   },
 
   tickTimer: () => {

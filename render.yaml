@@ -1,25 +1,79 @@
 services:
+  # Service 1: Lightweight Exam API (stays awake during live exams; no ML scoring)
   - type: web
-    name: elite-mocktest-admin-api
+    name: elite-mocktest-api
     runtime: node
     plan: free
-    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @elite/shared build && pnpm --filter @elite/admin build && pnpm --filter @elite/api build
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @elite/shared build && pnpm --filter @elite/api build
     startCommand: pnpm --filter @elite/api start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: START_WORKER
+        value: "false"
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=400
+      - key: COOKIE_SAME_SITE
+        value: lax
+      - key: CORS_ORIGINS
+        sync: false # e.g. https://student.vercel.app,https://admin.vercel.app
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SCORER_SERVICE_URL
+        sync: false # e.g. https://elite-mocktest-scorer.onrender.com
+      - key: SCORER_API_KEY
+        sync: false
+      # Neon Object Storage (presigned URLs for speaking audio backups)
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        value: us-east-2
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: NEON_STORAGE_BUCKET
+        value: assets
+
+  # Service 2: Dedicated Marking & Post-Exam Analytics Service (runs MiniLM-L6-v2 q8 on Render)
+  - type: web
+    name: elite-mocktest-scorer
+    runtime: node
+    plan: free
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @elite/shared build && pnpm --filter @elite/api build && node -e "import('./apps/api/dist/modules/speaking/scorer.js').then(m => m.getDefaultEmbedder()).then(() => console.log('Model cached'))"
+    startCommand: pnpm --filter @elite/api start:scorer
     healthCheckPath: /healthz
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_OPTIONS
         value: --max-old-space-size=400
-      - key: COOKIE_SAME_SITE
-        value: lax
+      - key: SCORER_PREWARM
+        value: "true"
+      - key: HF_HOME
+        value: /opt/render/project/src/.cache/huggingface
       - key: CORS_ORIGINS
-        sync: false # e.g. https://your-student-app.vercel.app
+        sync: false
       - key: DATABASE_URL
         sync: false
-      - key: SESSION_SECRET
-        generateValue: true
-      # Neon Object Storage (for PDF report cache + speaking exam audio backups)
+      - key: SCORER_API_KEY
+        sync: false
+      # HTTP-only email dispatch (SMTP ports 25/465/587 are blocked on Render free tier)
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM
+        sync: false
+      # Optional Pass 2 LLM Judge (gemini | groq | openrouter | disabled)
+      - key: LLM_JUDGE_PROVIDER
+        value: disabled
+      - key: LLM_JUDGE_API_KEY
+        sync: false
+      - key: LLM_JUDGE_MODEL
+        value: gemini-2.0-flash # or openai/gpt-oss-20b (groq), meta-llama/llama-3.3-70b-instruct:free (openrouter)
+      # Neon Object Storage (PDF report cache + speaking audio backups)
       - key: AWS_ENDPOINT_URL_S3
         sync: false
       - key: AWS_REGION

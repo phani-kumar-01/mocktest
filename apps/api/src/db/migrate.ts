@@ -255,6 +255,25 @@ ALTER TABLE exam_questions ALTER COLUMN option_c DROP NOT NULL;
 ALTER TABLE exam_questions ALTER COLUMN option_d DROP NOT NULL;
 ALTER TABLE exam_questions ALTER COLUMN correct DROP NOT NULL;
 ALTER TABLE results ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'final';
+
+-- Upgrade plan: original vs edited speaking transcripts + typing answers table
+ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS original_transcript text;
+ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS edited_transcript text;
+
+CREATE TABLE IF NOT EXISTS typing_answers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  attempt_id uuid NOT NULL REFERENCES attempts(id) ON DELETE CASCADE,
+  question_id uuid NOT NULL REFERENCES exam_questions(id) ON DELETE CASCADE,
+  typed_text text NOT NULL DEFAULT '',
+  duration_ms int NOT NULL DEFAULT 0,
+  backspace_count int NOT NULL DEFAULT 0,
+  wpm numeric NOT NULL DEFAULT 0,
+  accuracy_pct numeric NOT NULL DEFAULT 0,
+  mistakes jsonb DEFAULT '[]',
+  saved_at timestamptz DEFAULT now(),
+  UNIQUE (attempt_id, question_id)
+);
+CREATE INDEX IF NOT EXISTS typing_answers_attempt_id_idx ON typing_answers (attempt_id);
 `;
 
 export async function migrate() {

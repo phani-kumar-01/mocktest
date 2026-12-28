@@ -5,6 +5,7 @@ import {
   getDefaultEmbedder,
   EmbedderFn
 } from '../modules/speaking/scorer.js';
+import { judgeTranscriptWithLlm, isLlmJudgeEnabled } from '../modules/speaking/llm-judge.js';
 import { KeyPoint } from '@elite/shared';
 
 export interface JobDefinition {
@@ -97,6 +98,7 @@ export async function processOnePendingSpokenRow(embedderOverride?: EmbedderFn):
 
   try {
     const [question] = await db.select({
+      bodyMd: schema.examQuestions.bodyMd,
       keyPoints: schema.examQuestions.keyPoints,
       marks: schema.examQuestions.marks
     })
@@ -115,16 +117,39 @@ export async function processOnePendingSpokenRow(embedderOverride?: EmbedderFn):
       embedder
     });
 
+    // Optional Pass 2 LLM Judge on flagged/borderline/opposite-meaning answers
+    let finalFlags = [...scored.flags];
+    let finalSuggested = scored.suggestedScore;
+    let llmVerdict: Awaited<ReturnType<typeof judgeTranscriptWithLlm>> = null;
+
+    if (!embedderOverride && isLlmJudgeEnabled() && scored.flags.length > 0 && (claimed.transcript || '').trim()) {
+      llmVerdict = await judgeTranscriptWithLlm({
+        questionBody: question?.bodyMd,
+        transcript: claimed.transcript || '',
+        keyPoints
+      });
+      if (llmVerdict) {
+        if (llmVerdict.contradiction && !finalFlags.includes('contradiction')) {
+          finalFlags.push('contradiction');
+        }
+        if (!finalFlags.includes('llm_judged')) {
+          finalFlags.push('llm_judged');
+        }
+        finalSuggested = llmVerdict.suggestedScore;
+      }
+    }
+
     await db.update(schema.spokenAnswers)
       .set({
         status: 'review',
         lockedAt: null,
         pointResults: {
           points: scored.pointResults,
-          flags: scored.flags,
-          wordCount: scored.wordCount
+          flags: finalFlags,
+          wordCount: scored.wordCount,
+          llmVerdict
         },
-        suggestedScore: scored.suggestedScore != null ? String(scored.suggestedScore) : null
+        suggestedScore: finalSuggested != null ? String(finalSuggested) : null
       })
       .where(eq(schema.spokenAnswers.id, claimed.id));
 

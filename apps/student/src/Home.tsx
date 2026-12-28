@@ -16,11 +16,11 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
   const [pendingStart, setPendingStart] = useState<{ examId: string; title?: string } | null>(null);
   const [micChecked, setMicChecked] = useState(false);
 
-  // Poll /student/home every 5 seconds
+  // Poll /student/home every 10 seconds (~6 req/s for 60 students on Render free tier)
   const { data: homeState, isLoading } = useQuery<StudentHomeResponse>({
     queryKey: ['studentHome'],
     queryFn: () => api.get('/student/home'),
-    refetchInterval: 5000
+    refetchInterval: 10000
   });
 
   // Check Safe Exam Browser
@@ -64,6 +64,9 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
     }
 
     try {
+      // Stagger exam start with a random 0-5s jitter to avoid thundering-herd CPU spikes on Render free tier
+      const jitterMs = Math.floor(Math.random() * 5000);
+      await new Promise(resolve => setTimeout(resolve, jitterMs));
       const res = await api.post(`/student/exams/${examId}/start`);
       onEnterExam(res.attemptId, title);
     } catch (err: any) {

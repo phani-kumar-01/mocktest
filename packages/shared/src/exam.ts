@@ -84,7 +84,7 @@ export type StudentHomeResponse = z.infer<typeof StudentHomeResponseSchema>;
 export interface StudentQuestionItem {
   index: number;
   qid: string;
-  type?: 'mcq' | 'speak' | 'choose_explain';
+  type?: 'mcq' | 'speak' | 'choose_explain' | 'typing';
   explainOn?: string | null;
   prepSeconds?: number;
   speakSeconds?: number;
@@ -123,3 +123,18 @@ export const SaveAnswerSchema = z.object({
   chosen: OptionKeySchema.nullable()
 });
 export type SaveAnswerInput = z.infer<typeof SaveAnswerSchema>;
+
+export const BatchSaveAnswersSchema = z.object({
+  answers: z.array(z.object({
+    qid: z.string().uuid(),
+    chosen: OptionKeySchema.nullable()
+  })).min(1).max(200)
+});
+export type BatchSaveAnswersInput = z.infer<typeof BatchSaveAnswersSchema>;
+
+export const SaveTypingAnswerSchema = z.object({
+  typedText: z.string().max(10_000),
+  durationMs: z.number().int().min(0).max(3_600_000),
+  backspaceCount: z.number().int().min(0).max(50_000).optional().default(0)
+});
+export type SaveTypingAnswerInput = z.infer<typeof SaveTypingAnswerSchema>;

@@ -91,7 +91,16 @@ const KNOWN_OPPOSING_PAIRS: [string, string][] = [
   ['mutable', 'immutable'],
   ['static', 'dynamic'],
   ['compiled', 'interpreted'],
-  ['tcp', 'udp']
+  ['tcp', 'udp'],
+  ['faster', 'slower'],
+  ['increases', 'decreases'],
+  ['higher', 'lower'],
+  ['true', 'false'],
+  ['left', 'right'],
+  ['linear', 'binary'],
+  ['best case', 'worst case'],
+  ['pass by value', 'pass by reference'],
+  ['o(1)', 'o(n)']
 ];
 
 function hasNegation(text: string): boolean {

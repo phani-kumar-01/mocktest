@@ -93,9 +93,10 @@ pnpm install
 pnpm seed
 
 # 3. Start development servers
-pnpm dev:api    # Fastify API (:3000)
-pnpm dev:web    # Vite Dev Server (:5173)
-pnpm dev:worker # Worker process
+pnpm dev:api     # Fastify API (:3000)
+pnpm dev:student # Student Vite Dev Server (:5173)
+pnpm dev:admin   # Admin Vite Dev Server (:5174)
+pnpm dev:worker  # Standalone Worker process
 ```
 
 ---

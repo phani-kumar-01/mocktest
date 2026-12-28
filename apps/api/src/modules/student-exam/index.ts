@@ -13,6 +13,7 @@ import { generateQuestionOrder } from '../../lib/shuffle.js';
 import { computeAttemptResults } from '../results/index.js';
 import {
   SaveAnswerSchema,
+  BatchSaveAnswersSchema,
   SecurityEventSchema,
   StudentHomeResponse,
   StudentAttemptResponse,
@@ -479,6 +480,64 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
     };
 
     return reply.send(response);
+  });
+
+  // 4. PUT /api/student/attempts/:id/answers/batch (15s batched flush for 60+ concurrent students)
+  fastify.put('/attempts/:id/answers/batch', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const student = request.sessionUser!;
+    const now = new Date();
+    const body = BatchSaveAnswersSchema.parse(request.body);
+
+    const graceMs = 3000;
+    const savedRemainingSeconds = await db.transaction(async (tx) => {
+      const [locked] = await tx.select({
+        status: schema.attempts.status,
+        deadlineAt: schema.attempts.deadlineAt,
+        questionOrder: schema.attempts.questionOrder
+      })
+        .from(schema.attempts)
+        .where(and(eq(schema.attempts.id, id), eq(schema.attempts.studentId, student.id)))
+        .for('update');
+
+      if (!locked) {
+        throw new AppError(404, 'NOT_FOUND', 'Attempt not found');
+      }
+      if (locked.status !== 'in_progress') {
+        throw new AppError(409, 'ATTEMPT_NOT_IN_PROGRESS', 'Exam attempt is already submitted');
+      }
+      if (now.getTime() > locked.deadlineAt.getTime() + graceMs) {
+        throw new AppError(403, 'DEADLINE_EXPIRED', 'Deadline has expired; answers cannot be saved');
+      }
+
+      const validQids = new Set(((locked.questionOrder as { qid: string }[]) || []).map(item => item.qid));
+      for (const ans of body.answers) {
+        if (!validQids.has(ans.qid)) {
+          throw new AppError(403, 'INVALID_QUESTION', `Question ${ans.qid} is not assigned to this attempt`);
+        }
+      }
+
+      for (const ans of body.answers) {
+        await tx.insert(schema.answers)
+          .values({
+            attemptId: id,
+            questionId: ans.qid,
+            chosen: ans.chosen,
+            savedAt: now
+          })
+          .onConflictDoUpdate({
+            target: [schema.answers.attemptId, schema.answers.questionId],
+            set: {
+              chosen: ans.chosen,
+              savedAt: now
+            }
+          });
+      }
+
+      return calculateRemainingSeconds(locked.deadlineAt, now);
+    });
+
+    return reply.send({ saved: true, count: body.answers.length, remainingSeconds: savedRemainingSeconds });
   });
 
   // 4. PUT /api/student/attempts/:id/answers/:qid
