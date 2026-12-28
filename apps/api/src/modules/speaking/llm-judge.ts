@@ -118,7 +118,7 @@ async function callLlmProvider(
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     let rawJsonText = '';
     let status = 0;
@@ -168,7 +168,7 @@ async function callLlmProvider(
     console.warn(`[llm-judge] ${provider}/${model} error: ${err?.name === 'AbortError' ? `timeout after ${timeoutMs}ms` : err?.message || err}`);
     return { status: 0, json: null, provider, model };
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -240,7 +240,7 @@ export async function judgeBatchWithLlm(params: {
       `Student answers: ${JSON.stringify(payloadAnswers)}`
     ].filter(Boolean).join('\n');
 
-    const { status, json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 90_000);
+    const { status, json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 0);
 
     if (status === 429 && allowRetry) {
       await new Promise(r => setTimeout(r, 15_000));
