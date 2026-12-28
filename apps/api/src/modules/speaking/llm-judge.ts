@@ -149,7 +149,14 @@ async function callLlmProvider(
     });
     status = res.status;
     if (res.ok) {
-      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const data = (await res.json()) as {
+        error?: { message?: string; code?: string | number };
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      if (data?.error) {
+        console.warn(`[llm-judge] ${provider}/${model} body error (${data.error.code ?? 'unknown'}): ${String(data.error.message || '').slice(0, 200)}`);
+        return { status: Number(data.error.code) || 500, json: null, provider, model };
+      }
       rawJsonText = data?.choices?.[0]?.message?.content || '';
     } else {
       const errBody = await res.text().catch(() => '');
@@ -190,7 +197,12 @@ export async function judgeTranscriptWithLlm(params: {
     `Student answer: ${params.transcript}`
   ].filter(Boolean).join('\n');
 
-  const { json, provider, model } = await callLlmProvider(prompt, params.timeoutMs ?? 12_000);
+  let resp = await callLlmProvider(prompt, params.timeoutMs ?? 0);
+  if (resp.status === 429) {
+    await new Promise(r => setTimeout(r, 15_000));
+    resp = await callLlmProvider(prompt, params.timeoutMs ?? 0);
+  }
+  const { json, provider, model } = resp;
   if (!json) return null;
 
   const { pointResults, suggestedScore } = normalizePointResults(params.keyPoints, json.points);

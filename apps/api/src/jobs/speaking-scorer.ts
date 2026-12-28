@@ -117,25 +117,34 @@ export async function processOnePendingSpokenRow(embedderOverride?: EmbedderFn):
       embedder
     });
 
-    // Optional Pass 2 LLM Judge on flagged/borderline/opposite-meaning answers
+    // Optional Pass 2 LLM Judge on flagged/borderline/opposite-meaning answers.
+    // Explicitly opt-in via LLM_JUDGE_AUTO_PASS2=true so MiniLM runs 100% locally by default
+    // and never silently drains OpenRouter free-tier quota during background scoring.
     let finalFlags = [...scored.flags];
     let finalSuggested = scored.suggestedScore;
     let llmVerdict: Awaited<ReturnType<typeof judgeTranscriptWithLlm>> = null;
+    const autoPass2Enabled = process.env.LLM_JUDGE_AUTO_PASS2 === 'true';
 
-    if (!embedderOverride && isLlmJudgeEnabled() && scored.flags.length > 0 && (claimed.transcript || '').trim()) {
-      llmVerdict = await judgeTranscriptWithLlm({
+    if (autoPass2Enabled && !embedderOverride && isLlmJudgeEnabled() && scored.flags.length > 0 && (claimed.transcript || '').trim()) {
+      const rawVerdict = await judgeTranscriptWithLlm({
         questionBody: question?.bodyMd,
         transcript: claimed.transcript || '',
         keyPoints
       });
-      if (llmVerdict) {
+      if (rawVerdict) {
+        const maxMarks = Math.max(0, Number(question?.marks || 1));
+        const clamped = Number(Math.max(0, Math.min(maxMarks, rawVerdict.suggestedScore)).toFixed(2));
+        llmVerdict = { ...rawVerdict, suggestedScore: clamped };
         if (llmVerdict.contradiction && !finalFlags.includes('contradiction')) {
           finalFlags.push('contradiction');
+        }
+        if (maxMarks > 0 && scored.suggestedScore != null && Math.abs(clamped - scored.suggestedScore) > maxMarks * 0.25 && !finalFlags.includes('llm_minilm_mismatch')) {
+          finalFlags.push('llm_minilm_mismatch');
         }
         if (!finalFlags.includes('llm_judged')) {
           finalFlags.push('llm_judged');
         }
-        finalSuggested = llmVerdict.suggestedScore;
+        finalSuggested = clamped;
       }
     }
 
@@ -147,6 +156,7 @@ export async function processOnePendingSpokenRow(embedderOverride?: EmbedderFn):
           points: scored.pointResults,
           flags: finalFlags,
           wordCount: scored.wordCount,
+          minilmScore: scored.suggestedScore,
           llmVerdict
         },
         suggestedScore: finalSuggested != null ? String(finalSuggested) : null

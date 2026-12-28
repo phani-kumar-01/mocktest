@@ -138,17 +138,32 @@ export default function SpeakingReviewView() {
     }
   });
 
+  const { data: batchJudgeStatus } = useQuery({
+    queryKey: ['speakingBatchJudgeStatus', activeExamId],
+    queryFn: () => api.get(`/admin/exams/${activeExamId}/speaking/batch-judge-status`),
+    enabled: Boolean(activeExamId),
+    refetchInterval: (query: any) => (query?.state?.data?.running ? 3000 : false)
+  });
+
   const batchJudgeMutation = useMutation({
-    mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/batch-judge`, {}),
+    mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/batch-judge`, { async: true }),
     onSuccess: (res: any) => {
-      const details = [
-        `OpenRouter graded ${res?.judgedCount ?? 0} answer(s) in ${res?.batchesProcessed ?? 0} batch(es)`,
-        res?.ungradedCount > 0 ? `${res.ungradedCount} ungraded` : null,
-        res?.contradictionCount > 0 ? `${res.contradictionCount} contradiction(s)` : null,
-        res?.mismatchCount > 0 ? `${res.mismatchCount} MiniLM mismatch(es)` : null,
-        'ready for your approval.'
-      ].filter(Boolean).join(' · ');
-      setFeedback({ type: 'ok', msg: details });
+      if (res?.async) {
+        setFeedback({
+          type: 'ok',
+          msg: `OpenRouter started ${res?.totalBatches ?? 0} batch(es) in background. Results will appear as each batch finishes.`
+        });
+        queryClient.invalidateQueries({ queryKey: ['speakingBatchJudgeStatus', activeExamId] });
+      } else {
+        const details = [
+          `OpenRouter graded ${res?.judgedCount ?? 0} answer(s) in ${res?.batchesProcessed ?? 0} batch(es)`,
+          res?.ungradedCount > 0 ? `${res.ungradedCount} ungraded` : null,
+          res?.contradictionCount > 0 ? `${res.contradictionCount} contradiction(s)` : null,
+          res?.mismatchCount > 0 ? `${res.mismatchCount} MiniLM mismatch(es)` : null,
+          'ready for your approval.'
+        ].filter(Boolean).join(' · ');
+        setFeedback({ type: 'ok', msg: details });
+      }
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
       queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
     },
@@ -399,6 +414,21 @@ export default function SpeakingReviewView() {
             : 'bg-red-50 border-red-200 text-red-800'
         }`}>
           {feedback.msg}
+        </div>
+      )}
+
+      {batchJudgeStatus?.running && (
+        <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 px-4 py-2.5 rounded-lg text-sm flex items-center justify-between gap-3">
+          <span>
+            <strong>OpenRouter running in background:</strong> {batchJudgeStatus.batchesProcessed} / {batchJudgeStatus.totalBatches} batch(es) done · {batchJudgeStatus.judgedCount} graded so far.
+          </span>
+          <button
+            type="button"
+            onClick={() => queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] })}
+            className="btn-secondary btn-sm shrink-0"
+          >
+            Refresh
+          </button>
         </div>
       )}
 

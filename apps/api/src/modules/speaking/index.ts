@@ -11,6 +11,27 @@ import { getScorerBaseUrl, scorerFetch } from '../../lib/scorer-client.js';
 import { judgeBatchWithLlm, isLlmJudgeEnabled, getLlmJudgeConfig } from './llm-judge.js';
 import { KeyPoint } from '@elite/shared';
 
+interface BatchJudgeJobState {
+  running: boolean;
+  startedAt: string;
+  finishedAt?: string;
+  error?: string;
+  totalBatches: number;
+  batchesProcessed: number;
+  judgedCount: number;
+  ungradedCount: number;
+  skippedFinalCount: number;
+  skippedEmptyCount: number;
+  skippedNoRubricCount: number;
+  contradictionCount: number;
+  mismatchCount: number;
+  provider: string;
+  model: string;
+  batchSize: number;
+}
+
+const batchJudgeJobs = new Map<string, BatchJudgeJobState>();
+
 const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.addHook('preHandler', requireRole('admin'));
 
@@ -187,11 +208,27 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // 6. POST /api/admin/exams/:id/speaking/batch-judge (bulk LLM Judge using A0542 anonymous codes)
   // Converts all unfinalized student answers into clean batches, verifies marks & cross-checks MiniLM,
   // and places results in 'review' for teacher approval (never auto-finalizes blindly).
+  // Supports { async: true } to avoid HTTP proxy timeouts on large exams (poll GET .../batch-judge-status).
+  fastify.get('/admin/exams/:id/speaking/batch-judge-status', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const job = batchJudgeJobs.get(id);
+    if (!job) {
+      return reply.send({ examId: id, running: false, hasRun: false });
+    }
+    return reply.send({ examId: id, hasRun: true, ...job });
+  });
+
   fastify.post('/admin/exams/:id/speaking/batch-judge', async (request, reply) => {
     const { id } = request.params as { id: string };
-    const body = (request.body as { includeFinal?: boolean; batchSize?: number }) || {};
+    const body = (request.body as { includeFinal?: boolean; batchSize?: number; async?: boolean }) || {};
     if (!isLlmJudgeEnabled()) {
       throw new AppError(400, 'LLM_JUDGE_DISABLED', 'Set LLM_JUDGE_PROVIDER and LLM_JUDGE_API_KEY to use bulk LLM judging.');
+    }
+
+    if (batchJudgeJobs.get(id)?.running) {
+      return reply.status(409).send({
+        error: { code: 'BATCH_JUDGE_RUNNING', message: 'OpenRouter batch judging is already running for this exam.' }
+      });
     }
 
     const rows = await db.select({
@@ -237,92 +274,114 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       Math.min(body.batchSize ?? (cfg.provider === 'openrouter' ? 25 : 50), 100)
     );
 
-    let judgedCount = 0;
-    let ungradedCount = 0;
-    let contradictionCount = 0;
-    let mismatchCount = 0;
-    let batchesProcessed = 0;
-
+    const eligibleQuestions: (typeof rows)[] = [];
+    let totalBatches = 0;
     for (const [, qRows] of byQuestion.entries()) {
-      const sample = qRows[0];
-      const keyPoints = (Array.isArray(sample.keyPoints) ? sample.keyPoints : []) as KeyPoint[];
+      const keyPoints = (Array.isArray(qRows[0].keyPoints) ? qRows[0].keyPoints : []) as KeyPoint[];
       if (keyPoints.length === 0) {
         skippedNoRubricCount += qRows.length;
         continue;
       }
-
-      batchesProcessed += Math.ceil(qRows.length / effectiveBatchSize);
-      const verdicts = await judgeBatchWithLlm({
-        questionBody: sample.questionBody,
-        keyPoints,
-        items: qRows.map(r => ({ id: r.id, rollNo: r.rollNo, transcript: r.transcript || '' })),
-        batchSize: effectiveBatchSize
-      });
-
-      await Promise.all(qRows.map(async (r) => {
-        const verdict = verdicts.get(r.id);
-        if (!verdict) {
-          ungradedCount += 1;
-          return;
-        }
-
-        const maxMarks = Math.max(0, Number(r.maxMarks || 1));
-        const clampedScore = Number(Math.max(0, Math.min(maxMarks, verdict.suggestedScore)).toFixed(2));
-        const prev = (r.pointResults as Record<string, any>) || {};
-        const prevMiniLmScore =
-          !Array.isArray(prev.flags) || !prev.flags.includes('llm_judged')
-            ? (r.suggestedScore != null ? Number(r.suggestedScore) : null)
-            : (typeof prev.minilmScore === 'number' ? prev.minilmScore : null);
-
-        const flags = new Set<string>(Array.isArray(prev.flags) ? prev.flags : []);
-        flags.delete('llm_minilm_mismatch');
-        flags.add('llm_judged');
-        if (verdict.contradiction) {
-          flags.add('contradiction');
-          contradictionCount += 1;
-        }
-        if (prevMiniLmScore != null && maxMarks > 0 && Math.abs(clampedScore - prevMiniLmScore) > maxMarks * 0.25) {
-          flags.add('llm_minilm_mismatch');
-          mismatchCount += 1;
-        }
-
-        const verifiedVerdict = {
-          ...verdict,
-          suggestedScore: clampedScore,
-          maxMarks,
-          verified: true
-        };
-
-        await db.update(schema.spokenAnswers)
-          .set({
-            status: r.status === 'final' ? 'final' : 'review',
-            suggestedScore: String(clampedScore),
-            pointResults: {
-              ...prev,
-              minilmScore: prevMiniLmScore,
-              flags: Array.from(flags),
-              llmVerdict: verifiedVerdict
-            }
-          })
-          .where(eq(schema.spokenAnswers.id, r.id));
-        judgedCount += 1;
-      }));
+      eligibleQuestions.push(qRows);
+      totalBatches += Math.ceil(qRows.length / effectiveBatchSize);
     }
 
-    return reply.send({
-      examId: id,
-      provider: cfg.provider,
-      model: cfg.model,
-      batchSize: effectiveBatchSize,
-      batchesProcessed,
-      judgedCount,
-      ungradedCount,
+    const jobState: BatchJudgeJobState = {
+      running: true,
+      startedAt: new Date().toISOString(),
+      totalBatches,
+      batchesProcessed: 0,
+      judgedCount: 0,
+      ungradedCount: 0,
       skippedFinalCount,
       skippedEmptyCount,
       skippedNoRubricCount,
-      contradictionCount,
-      mismatchCount
-    });
+      contradictionCount: 0,
+      mismatchCount: 0,
+      provider: cfg.provider,
+      model: cfg.model,
+      batchSize: effectiveBatchSize
+    };
+    batchJudgeJobs.set(id, jobState);
+
+    const runPipeline = async () => {
+      try {
+        for (const qRows of eligibleQuestions) {
+          const sample = qRows[0];
+          const keyPoints = (Array.isArray(sample.keyPoints) ? sample.keyPoints : []) as KeyPoint[];
+
+          const verdicts = await judgeBatchWithLlm({
+            questionBody: sample.questionBody,
+            keyPoints,
+            items: qRows.map(r => ({ id: r.id, rollNo: r.rollNo, transcript: r.transcript || '' })),
+            batchSize: effectiveBatchSize
+          });
+          jobState.batchesProcessed += Math.ceil(qRows.length / effectiveBatchSize);
+
+          await Promise.all(qRows.map(async (r) => {
+            const verdict = verdicts.get(r.id);
+            if (!verdict) {
+              jobState.ungradedCount += 1;
+              return;
+            }
+
+            const maxMarks = Math.max(0, Number(r.maxMarks || 1));
+            const clampedScore = Number(Math.max(0, Math.min(maxMarks, verdict.suggestedScore)).toFixed(2));
+            const prev = (r.pointResults as Record<string, any>) || {};
+            const prevMiniLmScore =
+              !Array.isArray(prev.flags) || !prev.flags.includes('llm_judged')
+                ? (r.suggestedScore != null ? Number(r.suggestedScore) : null)
+                : (typeof prev.minilmScore === 'number' ? prev.minilmScore : null);
+
+            const flags = new Set<string>(Array.isArray(prev.flags) ? prev.flags : []);
+            flags.delete('llm_minilm_mismatch');
+            flags.add('llm_judged');
+            if (verdict.contradiction) {
+              flags.add('contradiction');
+              jobState.contradictionCount += 1;
+            }
+            if (prevMiniLmScore != null && maxMarks > 0 && Math.abs(clampedScore - prevMiniLmScore) > maxMarks * 0.25) {
+              flags.add('llm_minilm_mismatch');
+              jobState.mismatchCount += 1;
+            }
+
+            const verifiedVerdict = {
+              ...verdict,
+              suggestedScore: clampedScore,
+              maxMarks,
+              verified: true
+            };
+
+            await db.update(schema.spokenAnswers)
+              .set({
+                status: r.status === 'final' ? 'final' : 'review',
+                suggestedScore: String(clampedScore),
+                pointResults: {
+                  ...prev,
+                  minilmScore: prevMiniLmScore,
+                  flags: Array.from(flags),
+                  llmVerdict: verifiedVerdict
+                }
+              })
+              .where(eq(schema.spokenAnswers.id, r.id));
+            jobState.judgedCount += 1;
+          }));
+        }
+      } catch (err: any) {
+        jobState.error = err?.message || String(err);
+      } finally {
+        jobState.running = false;
+        jobState.finishedAt = new Date().toISOString();
+      }
+    };
+
+    if (body.async) {
+      runPipeline().catch(() => {});
+      return reply.status(202).send({ examId: id, async: true, ...jobState });
+    }
+
+    await runPipeline();
+    return reply.send({ examId: id, ...jobState });
   });
 
   // 6b. POST /api/admin/exams/:id/speaking/approve-clean (single bulk approval for unflagged review rows)
