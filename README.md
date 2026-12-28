@@ -117,9 +117,9 @@ Optional environment tuning:
 
 In **Speaking Review**, teachers can choose between two engines before clicking run:
 
-1. **`Engine: MiniLM (Local)`** — runs `@huggingface/transformers` (`Xenova/all-MiniLM-L6-v2`, `q8`) locally on the Scorer service (free, unlimited, no external API quota).
-2. **`Engine: OpenRouter (Batch LLM)`** — converts all unfinalized non-empty student answers per question into collision-proof anonymous batches (`A0542` codes, never sending student names/emails/full roll numbers):
-   - Default model: `nvidia/nemotron-3.5-lightning:free` (`batchSize: 25`, `reasoning: { enabled: false }`, no hard timeout by default, retry on `429` or missing IDs).
+1. **`Engine: MiniLM (Local)`** — runs `@huggingface/transformers` (`Xenova/all-MiniLM-L6-v2`, `q8`) 100% locally on the Scorer service (free, unlimited, zero external quota). Automatic per-answer Pass-2 LLM judging is **off by default** (opt in only via `LLM_JUDGE_AUTO_PASS2=true`).
+2. **`Engine: OpenRouter (Batch LLM)`** — runs in the background (`{ async: true }`, polled via `GET /api/admin/exams/:id/speaking/batch-judge-status`) and converts all unfinalized non-empty student answers per question into collision-proof anonymous batches (`A0542` codes, never sending student names/emails/full roll numbers):
+   - Default model: `nvidia/nemotron-3.5-lightning:free` (`batchSize: 25`, `reasoning: { enabled: false }`, no hard client timeout, retries on `429` or missing IDs, logs HTTP 200 upstream error payloads).
    - **Verification & cross-check:** clamps every score to `[0, maxMarks]`, saves `pointResults.llmVerdict` (model, feedback, per-point reasons), keeps the prior `minilmScore`, and flags `contradiction` (opposite-meaning trap) or `llm_minilm_mismatch` (`> 25%` delta).
    - **Approval gate:** OpenRouter **always** writes `status: "review"` — it never auto-finalizes grades without teacher approval. Teachers can compare `MiniLM` vs `LLM` side-by-side in the review modal and one-click approve unflagged answers via **Approve Clean** (`POST /api/admin/exams/:id/speaking/approve-clean`).
    - **PDF freshness guard:** Student PDF scorecards (`GET /api/admin/exams/:id/students/:studentId/report.pdf`) include every question (MCQ, speaking, choose-and-explain, typing, code snippets), use versioned cache keys (`reports/{examId}/{studentId}_{computedAtMs}.pdf`), and return `409 REPORT_PENDING_REVIEW` until all reviews are finalized (teachers can preview drafts with `?allowPending=1`). Class summary PDFs are available at `GET /api/admin/exams/:id/report.pdf`.

@@ -601,7 +601,7 @@ All endpoints live under `/api`. Standard error payload: `{ "error": { "code": "
 | Student Engine | `/api/student` | `GET /home`, `POST /exams/:examId/start`, `GET /attempts/:id`, `PUT /attempts/:id/answers/batch`, `PUT /attempts/:id/spoken/:qid`, `PUT /attempts/:id/typing/:qid`, `POST /attempts/:id/submit`, `POST /attempts/:id/security-event` |
 | Admin Exams & Students | `/api/admin` | `CRUD /exams`, `POST /exams/:id/start\|stop\|extend\|restart`, `GET /exams/:id/monitor`, `GET /attempts/:id/inspect`, `POST /attempts/:id/force-submit\|reset`, `CRUD /students`, `POST /students/import` |
 | Questions & Templates | `/api/admin` | `GET /questions/template.xlsx`, `GET /exams/:id/questions`, `POST /exams/:id/questions/import`, `PUT/DELETE /exams/:id/questions/:questionId` |
-| Speaking & Scorer | `/api/admin` | `GET /scorer/health`, `POST /exams/:id/speaking/start-scoring\|retry-failed\|batch-judge\|approve-clean`, `GET /exams/:id/speaking/reviews\|calibration`, `PUT /speaking/:id/review`, `GET /speaking/:id/audio`, `DELETE /exams/:id/speaking/audio` |
+| Speaking & Scorer | `/api/admin` | `GET /scorer/health`, `POST /exams/:id/speaking/start-scoring\|retry-failed\|batch-judge\|approve-clean`, `GET /exams/:id/speaking/batch-judge-status\|reviews\|calibration`, `PUT /speaking/:id/review`, `GET /speaking/:id/audio`, `DELETE /exams/:id/speaking/audio` |
 | Results & Analytics | `/api/admin` | `POST /exams/:id/compute`, `GET /exams/:id/results\|analytics\|topic-matrix\|export.xlsx`, `GET /exams/:id/students/:studentId/analysis`, `PUT /exams/:id/scoring` |
 | Mail & PDF | `/api/admin` | `POST /exams/:id/publish`, `POST /exams/:id/mail/send-selected\|retry-failed`, `GET /exams/:id/mail-status`, `GET /exams/:id/report.pdf`, `GET /exams/:id/students/:studentId/report.pdf`, `POST /mail/test` |
 
@@ -628,6 +628,7 @@ All endpoints live under `/api`. Standard error payload: `{ "error": { "code": "
 | `LLM_JUDGE_PROVIDER` | `disabled` | Optional Pass-2 bulk judge (`openrouter` \| `groq` \| `disabled`) |
 | `LLM_JUDGE_API_KEY` | secret | API key for the selected bulk LLM judge provider (set on both API & Scorer) |
 | `LLM_JUDGE_MODEL` | `nvidia/nemotron-3.5-lightning:free` | Model ID (`openrouter`: `nvidia/nemotron-3.5-lightning:free`; `groq`: `openai/gpt-oss-20b`) |
+| `LLM_JUDGE_AUTO_PASS2` | `false` | Opt-in flag to run single-answer Pass-2 LLM judge inside MiniLM worker (`false` keeps MiniLM 100% local) |
 
 ---
 
