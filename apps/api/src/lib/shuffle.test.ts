@@ -106,4 +106,57 @@ describe('Seeded Shuffle Algorithm', () => {
       }
     }
   });
+
+  it('shuffles questions inside a single shared group per student', () => {
+    const pool = Array.from({ length: 20 }, (_, i) => ({
+      id: `spk-${i + 1}`,
+      groupId: 'SPEAK_ALL'
+    }));
+
+    const resA = generateQuestionOrder({
+      examId: 'exam-speaking',
+      studentId: 'student-A',
+      poolQuestions: pool,
+      questionsPerStudent: 20,
+      shuffleQuestions: true
+    });
+
+    const resA2 = generateQuestionOrder({
+      examId: 'exam-speaking',
+      studentId: 'student-A',
+      poolQuestions: pool,
+      questionsPerStudent: 20,
+      shuffleQuestions: true
+    });
+
+    const resB = generateQuestionOrder({
+      examId: 'exam-speaking',
+      studentId: 'student-B',
+      poolQuestions: pool,
+      questionsPerStudent: 20,
+      shuffleQuestions: true
+    });
+
+    expect(resA.questionOrder.map(q => q.qid)).toEqual(resA2.questionOrder.map(q => q.qid));
+    expect(resA.questionOrder.map(q => q.qid)).not.toEqual(resB.questionOrder.map(q => q.qid));
+    expect(resA.questionOrder.map(q => q.qid)).not.toEqual(pool.map(q => q.id));
+    expect(new Set(resA.questionOrder.map(q => q.qid)).size).toBe(20);
+  });
+
+  it('preserves exact order when shuffleQuestions is false', () => {
+    const pool = Array.from({ length: 20 }, (_, i) => ({
+      id: `spk-${i + 1}`,
+      groupId: 'SPEAK_ALL'
+    }));
+
+    const res = generateQuestionOrder({
+      examId: 'exam-speaking',
+      studentId: 'student-A',
+      poolQuestions: pool,
+      questionsPerStudent: 20,
+      shuffleQuestions: false
+    });
+
+    expect(res.questionOrder.map(q => q.qid)).toEqual(pool.map(q => q.id));
+  });
 });

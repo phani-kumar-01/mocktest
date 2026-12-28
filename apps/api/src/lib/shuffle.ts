@@ -97,9 +97,11 @@ export function generateQuestionOrder(opts: GenerateOrderOptions): {
 
   let clusters = clusterOrder.map(k => clusterMap.get(k)!);
 
-  // If shuffleQuestions is true, shuffle the clusters
+  // If shuffleQuestions is true, shuffle the clusters and the items within each cluster.
+  // Questions sharing a groupId still stay consecutively grouped, while students get unique
+  // orders even when all questions belong to the same group (e.g. 20 speaking questions).
   if (opts.shuffleQuestions !== false) {
-    clusters = shuffleArray(clusters, prng);
+    clusters = shuffleArray(clusters, prng).map(cluster => shuffleArray(cluster, prng));
   }
 
   // Flatten the clusters back: questions in each group stay consecutively grouped
