@@ -8,7 +8,7 @@ import { computeAttemptResults } from '../results/index.js';
 import { invalidateStudentReportCache } from '../mail/pdf.js';
 import { getObject, deleteObject, isStorageAvailable } from '../../lib/storage.js';
 import { getScorerBaseUrl, scorerFetch } from '../../lib/scorer-client.js';
-import { judgeBatchWithLlm, isLlmJudgeEnabled } from './llm-judge.js';
+import { judgeBatchWithLlm, isLlmJudgeEnabled, getLlmJudgeConfig } from './llm-judge.js';
 import { KeyPoint } from '@elite/shared';
 
 const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
@@ -161,7 +161,7 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     const riskScore = (r: (typeof rows)[number]) => {
       if (r.status === 'final') return 4;
       const flags: string[] = Array.isArray((r.pointResults as any)?.flags) ? (r.pointResults as any).flags : [];
-      if (flags.some(f => ['contradiction', 'empty_transcript', 'stt_error', 'opposing_term', 'negation', 'borderline'].includes(f))) return 0;
+      if (flags.some(f => ['contradiction', 'llm_minilm_mismatch', 'empty_transcript', 'stt_error', 'opposing_term', 'negation', 'borderline'].includes(f))) return 0;
       if (flags.length > 0) return 1;
       const max = Number(r.maxMarks || 1);
       const sug = r.suggestedScore != null ? Number(r.suggestedScore) : 0;
@@ -185,8 +185,11 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   });
 
   // 6. POST /api/admin/exams/:id/speaking/batch-judge (bulk LLM Judge using A0542 anonymous codes)
+  // Converts all unfinalized student answers into clean batches, verifies marks & cross-checks MiniLM,
+  // and places results in 'review' for teacher approval (never auto-finalizes blindly).
   fastify.post('/admin/exams/:id/speaking/batch-judge', async (request, reply) => {
     const { id } = request.params as { id: string };
+    const body = (request.body as { includeFinal?: boolean; batchSize?: number }) || {};
     if (!isLlmJudgeEnabled()) {
       throw new AppError(400, 'LLM_JUDGE_DISABLED', 'Set LLM_JUDGE_PROVIDER and LLM_JUDGE_API_KEY to use bulk LLM judging.');
     }
@@ -195,9 +198,12 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       id: schema.spokenAnswers.id,
       questionId: schema.spokenAnswers.questionId,
       questionBody: schema.examQuestions.bodyMd,
+      maxMarks: schema.examQuestions.marks,
       keyPoints: schema.examQuestions.keyPoints,
       transcript: schema.spokenAnswers.transcript,
       rollNo: schema.students.rollNo,
+      status: schema.spokenAnswers.status,
+      suggestedScore: schema.spokenAnswers.suggestedScore,
       pointResults: schema.spokenAnswers.pointResults
     })
       .from(schema.spokenAnswers)
@@ -207,44 +213,116 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .where(eq(schema.attempts.examId, id));
 
     const byQuestion = new Map<string, typeof rows>();
+    let skippedFinalCount = 0;
+    let skippedEmptyCount = 0;
+    let skippedNoRubricCount = 0;
+
     for (const r of rows) {
-      if (!r.transcript?.trim()) continue;
+      if (r.status === 'final' && !body.includeFinal) {
+        skippedFinalCount += 1;
+        continue;
+      }
+      if (!r.transcript?.trim()) {
+        skippedEmptyCount += 1;
+        continue;
+      }
       const list = byQuestion.get(r.questionId) || [];
       list.push(r);
       byQuestion.set(r.questionId, list);
     }
 
+    const cfg = getLlmJudgeConfig();
+    const effectiveBatchSize = Math.max(
+      1,
+      Math.min(body.batchSize ?? (cfg.provider === 'openrouter' ? 25 : 50), 100)
+    );
+
     let judgedCount = 0;
+    let ungradedCount = 0;
+    let contradictionCount = 0;
+    let mismatchCount = 0;
+    let batchesProcessed = 0;
+
     for (const [, qRows] of byQuestion.entries()) {
       const sample = qRows[0];
       const keyPoints = (Array.isArray(sample.keyPoints) ? sample.keyPoints : []) as KeyPoint[];
-      if (keyPoints.length === 0) continue;
+      if (keyPoints.length === 0) {
+        skippedNoRubricCount += qRows.length;
+        continue;
+      }
 
+      batchesProcessed += Math.ceil(qRows.length / effectiveBatchSize);
       const verdicts = await judgeBatchWithLlm({
         questionBody: sample.questionBody,
         keyPoints,
         items: qRows.map(r => ({ id: r.id, rollNo: r.rollNo, transcript: r.transcript || '' })),
-        batchSize: 50
+        batchSize: effectiveBatchSize
       });
 
       for (const r of qRows) {
         const verdict = verdicts.get(r.id);
-        if (!verdict) continue;
+        if (!verdict) {
+          ungradedCount += 1;
+          continue;
+        }
+
+        const maxMarks = Math.max(0, Number(r.maxMarks || 1));
+        const clampedScore = Number(Math.max(0, Math.min(maxMarks, verdict.suggestedScore)).toFixed(2));
         const prev = (r.pointResults as Record<string, any>) || {};
+        const prevMiniLmScore =
+          !Array.isArray(prev.flags) || !prev.flags.includes('llm_judged')
+            ? (r.suggestedScore != null ? Number(r.suggestedScore) : null)
+            : (typeof prev.minilmScore === 'number' ? prev.minilmScore : null);
+
         const flags = new Set<string>(Array.isArray(prev.flags) ? prev.flags : []);
+        flags.delete('llm_minilm_mismatch');
         flags.add('llm_judged');
-        if (verdict.contradiction) flags.add('contradiction');
+        if (verdict.contradiction) {
+          flags.add('contradiction');
+          contradictionCount += 1;
+        }
+        if (prevMiniLmScore != null && maxMarks > 0 && Math.abs(clampedScore - prevMiniLmScore) > maxMarks * 0.25) {
+          flags.add('llm_minilm_mismatch');
+          mismatchCount += 1;
+        }
+
+        const verifiedVerdict = {
+          ...verdict,
+          suggestedScore: clampedScore,
+          maxMarks,
+          verified: true
+        };
+
         await db.update(schema.spokenAnswers)
           .set({
-            suggestedScore: String(verdict.suggestedScore),
-            pointResults: { ...prev, flags: Array.from(flags), llmVerdict: verdict }
+            status: r.status === 'final' ? 'final' : 'review',
+            suggestedScore: String(clampedScore),
+            pointResults: {
+              ...prev,
+              minilmScore: prevMiniLmScore,
+              flags: Array.from(flags),
+              llmVerdict: verifiedVerdict
+            }
           })
           .where(eq(schema.spokenAnswers.id, r.id));
         judgedCount += 1;
       }
     }
 
-    return reply.send({ examId: id, judgedCount });
+    return reply.send({
+      examId: id,
+      provider: cfg.provider,
+      model: cfg.model,
+      batchSize: effectiveBatchSize,
+      batchesProcessed,
+      judgedCount,
+      ungradedCount,
+      skippedFinalCount,
+      skippedEmptyCount,
+      skippedNoRubricCount,
+      contradictionCount,
+      mismatchCount
+    });
   });
 
   // 7. GET /api/admin/exams/:id/speaking/calibration (MiniLM vs teacher agreement stats)

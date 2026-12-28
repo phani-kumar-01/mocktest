@@ -58,6 +58,7 @@ export default function SpeakingReviewView() {
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [scoringEngine, setScoringEngine] = useState<'minilm' | 'openrouter'>('minilm');
   const [bulkApproving, setBulkApproving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
@@ -122,13 +123,21 @@ export default function SpeakingReviewView() {
   });
 
   const batchJudgeMutation = useMutation({
-    mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/batch-judge`),
+    mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/batch-judge`, {}),
     onSuccess: (res: any) => {
-      setFeedback({ type: 'ok', msg: `Auto-review graded ${res?.judgedCount ?? 0} answer(s) blindly for fairness.` });
+      const details = [
+        `OpenRouter graded ${res?.judgedCount ?? 0} answer(s) in ${res?.batchesProcessed ?? 0} batch(es)`,
+        res?.ungradedCount > 0 ? `${res.ungradedCount} ungraded` : null,
+        res?.contradictionCount > 0 ? `${res.contradictionCount} contradiction(s)` : null,
+        res?.mismatchCount > 0 ? `${res.mismatchCount} MiniLM mismatch(es)` : null,
+        'ready for your approval.'
+      ].filter(Boolean).join(' · ');
+      setFeedback({ type: 'ok', msg: details });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
+      queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
     },
     onError: (err: any) => {
-      setFeedback({ type: 'err', msg: err?.message || 'Auto-review is not available right now.' });
+      setFeedback({ type: 'err', msg: err?.message || 'OpenRouter batch judging is not available right now.' });
     }
   });
 
@@ -157,7 +166,8 @@ export default function SpeakingReviewView() {
 
   const reviews: ReviewItem[] = reviewsData?.reviews || [];
   const counts = statusData?.counts || { pending: 0, processing: 0, review: 0, final: 0, failed: 0, total: 0 };
-  const cleanReviewables = reviews.filter(r => r.status === 'review' && (r.pointResults?.flags?.length || 0) === 0 && r.suggestedScore != null);
+  const warningFlagsOf = (r: ReviewItem) => (r.pointResults?.flags || []).filter(f => f !== 'llm_judged');
+  const cleanReviewables = reviews.filter(r => r.status === 'review' && warningFlagsOf(r).length === 0 && r.suggestedScore != null);
 
   // Group all spoken answers by student for scalable 50-200 student table view
   const studentGroupsMap = new Map<string, {
@@ -196,7 +206,7 @@ export default function SpeakingReviewView() {
     if (item.status === 'final') g.finalCount += 1;
     if (item.status === 'review') g.reviewCount += 1;
     if (item.status === 'failed') g.failedCount += 1;
-    if ((item.pointResults?.flags?.length || 0) > 0) g.flaggedCount += 1;
+    if (warningFlagsOf(item).length > 0) g.flaggedCount += 1;
   }
 
   const allStudentGroups = Array.from(studentGroupsMap.values()).sort((a, b) => {
@@ -334,13 +344,37 @@ export default function SpeakingReviewView() {
             ))}
           </select>
 
+          <select
+            value={scoringEngine}
+            onChange={(e) => setScoringEngine(e.target.value as 'minilm' | 'openrouter')}
+            className="bg-white border border-red-200 rounded-lg px-3 py-2 text-sm font-medium text-[#2a2424]"
+            title="Choose scoring engine"
+          >
+            <option value="minilm">Engine: MiniLM (Local)</option>
+            <option value="openrouter">Engine: OpenRouter (Batch LLM)</option>
+          </select>
+
           <button
             type="button"
-            disabled={!activeExamId || statusData?.examStatus !== 'ended' || statusData?.pausedForLiveExam || startScoring.isPending}
-            onClick={() => startScoring.mutate()}
+            disabled={
+              !activeExamId ||
+              statusData?.examStatus !== 'ended' ||
+              (scoringEngine === 'minilm' && statusData?.pausedForLiveExam) ||
+              startScoring.isPending ||
+              batchJudgeMutation.isPending
+            }
+            onClick={() => {
+              if (scoringEngine === 'openrouter') {
+                batchJudgeMutation.mutate();
+              } else {
+                startScoring.mutate();
+              }
+            }}
             className="btn-primary btn-md"
           >
-            {startScoring.isPending ? 'Starting...' : statusData?.scoringActive ? 'Scoring Running...' : 'Start Scoring'}
+            {scoringEngine === 'openrouter'
+              ? (batchJudgeMutation.isPending ? 'Judging Batches...' : 'Run OpenRouter Batches')
+              : (startScoring.isPending ? 'Starting...' : statusData?.scoringActive ? 'Scoring Running...' : 'Run MiniLM Scoring')}
           </button>
         </div>
       </div>
