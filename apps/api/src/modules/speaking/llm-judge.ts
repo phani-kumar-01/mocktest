@@ -25,7 +25,7 @@ export interface BatchJudgeItem {
 }
 
 const DEFAULT_MODELS: Record<Exclude<LlmJudgeProvider, 'disabled'>, string> = {
-  gemini: 'gemini-2.0-flash',
+  gemini: 'gemini-3.1-flash-lite',
   groq: 'openai/gpt-oss-20b',
   openrouter: 'meta-llama/llama-3.3-70b-instruct:free'
 };
@@ -125,20 +125,41 @@ async function callLlmProvider(
     let status = 0;
 
     if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const url = 'https://generativelanguage.googleapis.com/v1beta/interactions';
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0, responseMimeType: 'application/json' }
+          model,
+          input: prompt
         })
       });
       status = res.status;
       if (res.ok) {
-        const data = (await res.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-        rawJsonText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const data = (await res.json()) as {
+          output_text?: string;
+          steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
+          outputs?: Array<{ type?: string; text?: string }>;
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const stepTexts = (data?.steps || [])
+          .filter(s => s?.type === 'model_output')
+          .flatMap(s => s?.content || [])
+          .filter(c => c?.type === 'text' && typeof c.text === 'string')
+          .map(c => c.text as string);
+        const outputTexts = (data?.outputs || [])
+          .filter(o => o?.type === 'text' && typeof o.text === 'string')
+          .map(o => o.text as string);
+        rawJsonText =
+          stepTexts.join('\n') ||
+          outputTexts.join('\n') ||
+          data?.output_text ||
+          data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+          '';
       }
     } else {
       const endpoint = provider === 'groq'
