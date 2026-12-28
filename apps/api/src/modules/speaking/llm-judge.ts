@@ -130,24 +130,30 @@ async function callLlmProvider(
       'Content-Type': 'application/json',
       Authorization: `Bearer ${apiKey}`
     };
+    const payload: Record<string, unknown> = {
+      model,
+      temperature: 0,
+      messages: [{ role: 'user', content: prompt }]
+    };
     if (provider === 'openrouter') {
       headers['HTTP-Referer'] = process.env.APP_URL || 'https://mocktest-51hb.onrender.com';
       headers['X-Title'] = 'Elite Mock Test Scorer';
+      // Prevent openrouter/free from burning 60s+ on hidden reasoning tokens during bulk JSON grading
+      payload.reasoning = { enabled: false };
     }
     const res = await fetch(endpoint, {
       method: 'POST',
       headers,
       signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        temperature: 0,
-        messages: [{ role: 'user', content: prompt }]
-      })
+      body: JSON.stringify(payload)
     });
     status = res.status;
     if (res.ok) {
       const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       rawJsonText = data?.choices?.[0]?.message?.content || '';
+    } else {
+      const errBody = await res.text().catch(() => '');
+      console.warn(`[llm-judge] ${provider}/${model} HTTP ${res.status}: ${errBody.slice(0, 200)}`);
     }
 
     if (!rawJsonText.trim()) return { status, json: null, provider, model };
@@ -158,7 +164,8 @@ async function callLlmProvider(
       ? cleaned.slice(firstBrace, lastBrace + 1)
       : cleaned;
     return { status, json: JSON.parse(jsonSlice) as Record<string, unknown>, provider, model };
-  } catch {
+  } catch (err: any) {
+    console.warn(`[llm-judge] ${provider}/${model} error: ${err?.name === 'AbortError' ? `timeout after ${timeoutMs}ms` : err?.message || err}`);
     return { status: 0, json: null, provider, model };
   } finally {
     clearTimeout(timer);
