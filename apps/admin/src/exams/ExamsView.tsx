@@ -2,6 +2,7 @@ import { useState, ChangeEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
+import ExamPreviewModal from './ExamPreviewModal.js';
 
 export default function ExamsView() {
   const navigate = useNavigate();
@@ -9,6 +10,7 @@ export default function ExamsView() {
   const [showExtendModal, setShowExtendModal] = useState<string | null>(null);
   const [extendMinutes, setExtendMinutes] = useState(10);
   const [restartModalExam, setRestartModalExam] = useState<any | null>(null);
+  const [previewModalExam, setPreviewModalExam] = useState<any | null>(null);
   const [restartMode, setRestartMode] = useState<'separate' | 'merge'>('separate');
   const [restartTitle, setRestartTitle] = useState('');
   const [isRestarting, setIsRestarting] = useState(false);
@@ -320,6 +322,13 @@ export default function ExamsView() {
                     )}
 
                     <button
+                      onClick={() => setPreviewModalExam(exam)}
+                      className="btn-soft btn-sm"
+                    >
+                      Preview Questions
+                    </button>
+
+                    <button
                       onClick={() => navigate(`/admin/monitor?examId=${exam.id}`)}
                       className="btn-secondary btn-sm"
                     >
@@ -363,6 +372,14 @@ export default function ExamsView() {
           })
         )}
       </div>
+
+      {/* Preview Questions & Answers Modal */}
+      {previewModalExam && (
+        <ExamPreviewModal
+          exam={previewModalExam}
+          onClose={() => setPreviewModalExam(null)}
+        />
+      )}
 
       {/* Extend Modal */}
       {showExtendModal && (
