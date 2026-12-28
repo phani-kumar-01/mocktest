@@ -27,6 +27,7 @@ export interface StudentWrongQuestion {
 export interface StudentDetailedQuestion {
   questionId: string;
   index: number;
+  type?: 'mcq' | 'speak' | 'choose_explain' | 'typing' | string;
   topic: string;
   subtopic?: string;
   bodyMd: string;
@@ -37,7 +38,14 @@ export interface StudentDetailedQuestion {
   correctAnswer: string;
   isCorrect: boolean;
   marksAwarded: number;
+  maxMarks?: number;
   explanationMd?: string | null;
+  speakingTranscript?: string | null;
+  speakingNote?: string | null;
+  speakingStatus?: string | null;
+  typingWpm?: number | null;
+  typingAccuracyPct?: number | null;
+  typingBackspaceCount?: number | null;
 }
 
 export interface AttemptMetadata {
@@ -94,6 +102,10 @@ export interface StudentAnalysisResponse {
   wrongQuestions: StudentWrongQuestion[];
   allQuestions?: StudentDetailedQuestion[];
   attemptMeta?: AttemptMetadata;
+  resultStatus?: 'pending_review' | 'final';
+  computedAt?: string | null;
+  isFinalized?: boolean;
+  pendingReviewCount?: number;
 }
 
 export interface ExamResultsSummary {

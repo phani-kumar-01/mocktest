@@ -5,7 +5,7 @@ import { eq, and, sql, desc, inArray } from 'drizzle-orm';
 import { db, schema } from '../../db/client.js';
 import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
-import { generateStudentReportPdf } from './pdf.js';
+import { generateStudentReportPdf, generateClassReportPdf } from './pdf.js';
 import { getStudentAnalysis } from '../results/index.js';
 import { job as mailQueueJob } from '../../jobs/mailqueue.js';
 import { MailStatusResponse } from '@elite/shared';
@@ -486,13 +486,31 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   });
 
   // 4. GET /api/admin/exams/:id/students/:studentId/report.pdf
+  // Supports ?force=1 (regenerate bypassing cache) and ?allowPending=1 (teacher preview before full review)
   fastify.get('/admin/exams/:id/students/:studentId/report.pdf', async (request, reply) => {
     const { id, studentId } = request.params as { id: string; studentId: string };
+    const query = (request.query as { force?: string; allowPending?: string }) || {};
+    const force = query.force === '1' || query.force === 'true';
+    const allowPending = query.allowPending === '1' || query.allowPending === 'true';
 
-    const pdfBuffer = await generateStudentReportPdf(id, studentId);
+    const pdfBuffer = await generateStudentReportPdf(id, studentId, { force, allowPending });
 
     reply.header('Content-Type', 'application/pdf');
     reply.header('Content-Disposition', `inline; filename="report_${studentId}.pdf"`);
+    return reply.send(pdfBuffer);
+  });
+
+  // 4b. GET /api/admin/exams/:id/report.pdf (Class / Exam-wide PDF summary report)
+  fastify.get('/admin/exams/:id/report.pdf', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const [exam] = await db.select({ title: schema.exams.title }).from(schema.exams).where(eq(schema.exams.id, id)).limit(1);
+    if (!exam) throw new AppError(404, 'NOT_FOUND', 'Exam not found');
+
+    const pdfBuffer = await generateClassReportPdf(id);
+    const safeName = exam.title.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || id;
+
+    reply.header('Content-Type', 'application/pdf');
+    reply.header('Content-Disposition', `inline; filename="Class_Report_${safeName}.pdf"`);
     return reply.send(pdfBuffer);
   });
 
@@ -587,6 +605,15 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 
     if (!student.email || !student.email.includes('@')) {
       throw new AppError(400, 'NO_EMAIL', `Student ${student.rollNo} does not have a valid email address`);
+    }
+
+    // Never send a student report email before all speaking/explain reviews are finalized
+    const [resStatus] = await db.select({ status: schema.results.status })
+      .from(schema.results)
+      .where(and(eq(schema.results.examId, id), eq(schema.results.studentId, student.id)))
+      .limit(1);
+    if (resStatus?.status === 'pending_review') {
+      throw new AppError(409, 'REPORT_PENDING_REVIEW', 'Cannot send report yet: teacher review is still pending for this student.');
     }
 
     const subject = `Mock Result: ${exam.title} — ${student.rollNo}`;

@@ -4,6 +4,7 @@ import { eq, and, sql, inArray, desc } from 'drizzle-orm';
 import { db, schema } from '../../db/client.js';
 import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
+import { invalidateExamReportCaches } from '../mail/pdf.js';
 import {
   UpdateScoringSchema,
   StudentAnalysisResponse,
@@ -346,6 +347,7 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
 
   const wrongQuestions: StudentWrongQuestion[] = [];
   const allQuestions: StudentDetailedQuestion[] = [];
+  let pendingReviewCount = 0;
 
   for (let idx = 0; idx < qOrder.length; idx++) {
     const item = qOrder[idx];
@@ -361,38 +363,73 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
     let studentAnswerValue: string | null = chosen;
     let isCorrect = false;
     let marksAwarded = 0;
+    let speakingTranscript: string | null = null;
+    let speakingNote: string | null = null;
+    let speakingStatus: string | null = null;
+    let typingWpm: number | null = null;
+    let typingAccuracyPct: number | null = null;
+    let typingBackspaceCount: number | null = null;
 
     if (qType === 'speak') {
       if (sp) {
-        studentAnswerValue = sp.transcript?.trim()
-          ? sp.transcript.trim()
+        speakingTranscript = sp.transcript?.trim() || null;
+        speakingNote = sp.teacherNote?.trim() || null;
+        speakingStatus = sp.status || null;
+        studentAnswerValue = speakingTranscript
+          ? speakingTranscript
           : (sp.audioKey ? '[Audio recorded]' : '[Spoken response submitted]');
-        const awarded = sp.status === 'final' && sp.finalScore != null
-          ? Number(sp.finalScore)
-          : sp.suggestedScore != null
-          ? Number(sp.suggestedScore)
-          : 0;
-        marksAwarded = awarded;
-        isCorrect = marks > 0 ? awarded >= marks * 0.5 : awarded > 0;
+        if (sp.status === 'final' && sp.finalScore != null) {
+          marksAwarded = Math.max(0, Math.min(marks, Number(sp.finalScore)));
+          isCorrect = marks > 0 ? marksAwarded >= marks * 0.5 : marksAwarded > 0;
+        } else {
+          pendingReviewCount++;
+          marksAwarded = sp.suggestedScore != null ? Number(sp.suggestedScore) : 0;
+          isCorrect = false;
+        }
       } else {
         studentAnswerValue = null;
       }
     } else if (qType === 'typing') {
       if (tp) {
-        studentAnswerValue = `${tp.typedText} (${tp.wpm} WPM, ${tp.accuracyPct}% acc)`;
-        marksAwarded = Number(((Number(tp.accuracyPct || 0) / 100) * marks).toFixed(2));
-        isCorrect = Number(tp.accuracyPct || 0) >= 50;
+        typingWpm = Number(tp.wpm || 0);
+        typingAccuracyPct = Number(tp.accuracyPct || 0);
+        typingBackspaceCount = Number(tp.backspaceCount || 0);
+        studentAnswerValue = tp.typedText;
+        marksAwarded = Number(((typingAccuracyPct / 100) * marks).toFixed(2));
+        isCorrect = typingAccuracyPct >= 50;
       } else {
         studentAnswerValue = null;
       }
+    } else if (qType === 'choose_explain') {
+      const explainOn = q.explainOn ? q.explainOn.trim().toLowerCase() : null;
+      const choseExplain = Boolean(chosen && explainOn && chosen.toLowerCase() === explainOn);
+      if (sp) {
+        speakingTranscript = sp.transcript?.trim() || null;
+        speakingNote = sp.teacherNote?.trim() || null;
+        speakingStatus = sp.status || null;
+      }
+      if (choseExplain) {
+        if (sp && sp.status === 'final' && sp.finalScore != null) {
+          marksAwarded = Math.max(0, Math.min(marks, Number(sp.finalScore)));
+          isCorrect = marks > 0 ? marksAwarded >= marks * 0.5 : marksAwarded > 0;
+        } else {
+          pendingReviewCount++;
+          marksAwarded = sp?.suggestedScore != null ? Number(sp.suggestedScore) : 0;
+          isCorrect = false;
+        }
+      } else {
+        isCorrect = chosen && q.correct ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
+        const negative = exam.negativeMarking ? Number(q.negative || 0) : 0;
+        marksAwarded = isCorrect ? marks : (chosen ? -negative : 0);
+      }
+      studentAnswerValue = chosen;
     } else {
       isCorrect = chosen && q.correct ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
       const negative = exam.negativeMarking ? Number(q.negative || 0) : 0;
       marksAwarded = isCorrect ? marks : (chosen ? -negative : 0);
-      if (qType === 'choose_explain' && sp) {
-        studentAnswerValue = `${chosen ?? ''}${sp.transcript?.trim() ? ` — ${sp.transcript.trim()}` : ''}`.trim() || chosen;
-      }
     }
+
+    const expectedAnswer = q.correct || (qType === 'speak' ? 'Teacher rubric / key points' : qType === 'typing' ? 'Exact passage match' : '');
 
     if (!isCorrect) {
       wrongQuestions.push({
@@ -402,8 +439,10 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
         bodyMd: q.bodyMd,
         codeSnippet: q.codeSnippet,
         codeLang: q.codeLang,
-        studentAnswer: studentAnswerValue,
-        correctAnswer: q.correct || (qType === 'speak' ? 'Teacher rubric / key points' : qType === 'typing' ? 'Exact passage match' : ''),
+        studentAnswer: qType === 'choose_explain' && speakingTranscript
+          ? `${studentAnswerValue ?? ''} — ${speakingTranscript}`.trim()
+          : studentAnswerValue,
+        correctAnswer: expectedAnswer,
         explanationMd: q.explanationMd
       });
     }
@@ -420,6 +459,7 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
     allQuestions.push({
       questionId: q.id,
       index: idx + 1,
+      type: qType,
       topic: q.topic,
       subtopic: q.subtopic || undefined,
       bodyMd: q.bodyMd,
@@ -427,10 +467,17 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
       codeLang: q.codeLang,
       options,
       studentAnswer: studentAnswerValue,
-      correctAnswer: q.correct || (qType === 'speak' ? 'Teacher rubric / key points' : qType === 'typing' ? 'Exact passage match' : ''),
+      correctAnswer: expectedAnswer,
       isCorrect,
       marksAwarded,
-      explanationMd: q.explanationMd
+      maxMarks: marks,
+      explanationMd: q.explanationMd,
+      speakingTranscript,
+      speakingNote,
+      speakingStatus,
+      typingWpm,
+      typingAccuracyPct,
+      typingBackspaceCount
     });
   }
 
@@ -474,7 +521,11 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
     focusAreas,
     wrongQuestions,
     allQuestions,
-    attemptMeta
+    attemptMeta,
+    resultStatus: (result?.status as 'pending_review' | 'final') || (pendingReviewCount > 0 ? 'pending_review' : 'final'),
+    computedAt: result?.computedAt ? result.computedAt.toISOString() : null,
+    isFinalized: (result?.status || (pendingReviewCount > 0 ? 'pending_review' : 'final')) === 'final',
+    pendingReviewCount
   };
 }
 
@@ -485,6 +536,7 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.post('/admin/exams/:id/compute', async (request, reply) => {
     const { id } = request.params as { id: string };
     const res = await computeExamResults(id);
+    invalidateExamReportCaches(id).catch(() => {});
     return reply.send(res);
   });
 
@@ -586,18 +638,23 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     totals.sort((a, b) => a - b);
     const sum = totals.reduce((acc, v) => acc + v, 0);
     const avg = totalAttempts > 0 ? sum / totalAttempts : 0;
-    const median = totalAttempts > 0 ? (totals[Math.floor(totalAttempts / 2)] || 0) : 0;
+    const mid = Math.floor(totalAttempts / 2);
+    const median = totalAttempts === 0
+      ? 0
+      : totalAttempts % 2 !== 0
+      ? totals[mid]
+      : (totals[mid - 1] + totals[mid]) / 2;
 
-    // 10-point distribution bins
-    const bins = ['0-39', '40-59', '60-74', '75-89', '90-100'];
-    const binCounts: Record<string, number> = { '0-39': 0, '40-59': 0, '60-74': 0, '75-89': 0, '90-100': 0 };
+    // 5-bucket score distribution (aligned with analytics.ts)
+    const bins = ['0-19', '20-39', '40-59', '60-79', '80-100'];
+    const binCounts: Record<string, number> = { '0-19': 0, '20-39': 0, '40-59': 0, '60-79': 0, '80-100': 0 };
 
     for (const score of totals) {
-      if (score < 40) binCounts['0-39']++;
+      if (score < 20) binCounts['0-19']++;
+      else if (score < 40) binCounts['20-39']++;
       else if (score < 60) binCounts['40-59']++;
-      else if (score < 75) binCounts['60-74']++;
-      else if (score < 90) binCounts['75-89']++;
-      else binCounts['90-100']++;
+      else if (score < 80) binCounts['60-79']++;
+      else binCounts['80-100']++;
     }
 
     const summary: ExamResultsSummary = {
@@ -1121,8 +1178,9 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .set(updateSet)
       .where(eq(schema.exams.id, id));
 
-    // Recompute results immediately
+    // Recompute results immediately & invalidate cached PDFs
     await computeExamResults(id);
+    invalidateExamReportCaches(id).catch(() => {});
 
     return reply.send({ success: true, message: 'Scoring settings updated and results recomputed' });
   });

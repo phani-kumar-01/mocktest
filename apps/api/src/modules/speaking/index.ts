@@ -5,6 +5,7 @@ import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
 import { isAnyExamLive } from '../../jobs/speaking-scorer.js';
 import { computeAttemptResults } from '../results/index.js';
+import { invalidateStudentReportCache } from '../mail/pdf.js';
 import { getObject, deleteObject, isStorageAvailable } from '../../lib/storage.js';
 import { getScorerBaseUrl, scorerFetch } from '../../lib/scorer-client.js';
 import { judgeBatchWithLlm, isLlmJudgeEnabled } from './llm-judge.js';
@@ -366,6 +367,18 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
 
     // Recompute the student's attempt result (totals, pass, grade, topic scores)
     await computeAttemptResults(row.attemptId);
+
+    // Invalidate any cached PDF report so the next download/email reflects the finalized score
+    const [attemptInfo] = await db.select({
+      examId: schema.attempts.examId,
+      studentId: schema.attempts.studentId
+    })
+      .from(schema.attempts)
+      .where(eq(schema.attempts.id, row.attemptId))
+      .limit(1);
+    if (attemptInfo) {
+      invalidateStudentReportCache(attemptInfo.examId, attemptInfo.studentId).catch(() => {});
+    }
 
     const [freshResult] = await db.select().from(schema.results)
       .where(eq(schema.results.attemptId, row.attemptId))

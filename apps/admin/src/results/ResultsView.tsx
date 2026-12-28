@@ -220,6 +220,15 @@ export default function ResultsView() {
               Export Excel
             </a>
 
+            <a
+              href={apiUrl(`/admin/exams/${selectedExamId}/report.pdf`)}
+              target="_blank"
+              rel="noreferrer"
+              className="btn-secondary btn-md"
+            >
+              Export PDF
+            </a>
+
             <button
               onClick={() => setShowScoringModal(true)}
               className="btn-secondary btn-md"
@@ -649,16 +658,22 @@ export default function ResultsView() {
               </div>
               <div className="flex items-center space-x-2">
                 <a
-                  href={apiUrl(`/admin/exams/${selectedExamId}/students/${selectedStudentId}/report.pdf`)}
+                  href={apiUrl(`/admin/exams/${selectedExamId}/students/${selectedStudentId}/report.pdf${studentAnalysis.resultStatus === 'pending_review' ? '?allowPending=1' : ''}`)}
                   target="_blank"
                   rel="noreferrer"
                   className="btn-primary btn-sm"
                 >
-                  Download PDF
+                  {studentAnalysis.resultStatus === 'pending_review' ? 'Preview Draft PDF' : 'Download PDF'}
                 </a>
                 <button onClick={() => setSelectedStudentId(null)} aria-label="Close report" className="btn-ghost btn-sm text-lg px-2.5">✕</button>
               </div>
             </div>
+
+            {studentAnalysis.resultStatus === 'pending_review' && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3.5 py-2.5 rounded-lg text-xs">
+                <strong>Review Pending:</strong> {studentAnalysis.pendingReviewCount || 1} speaking/explain response(s) must be finalized in <strong>Speaking Review</strong> before the final PDF can be emailed.
+              </div>
+            )}
 
             {/* Score Summary Box */}
             <div className="bg-neutral-50 p-4 rounded border border-red-100 grid grid-cols-4 gap-2 text-center">

@@ -97,13 +97,13 @@ export async function computePostExamAnalytics(examId: string): Promise<PostExam
   const passCount = resultRows.filter(r => r.passed).length;
   const pendingReviewCount = resultRows.filter(r => r.status === 'pending_review').length;
 
-  // Score spread buckets (0-19, 20-39, 40-59, 60-79, 80-100)
+  // Score spread buckets (aligned with results summary: 0-19, 20-39, 40-59, 60-79, 80-100)
   const buckets = [
-    { label: '0–19', min: 0, max: 19.999 },
-    { label: '20–39', min: 20, max: 39.999 },
-    { label: '40–59', min: 40, max: 59.999 },
-    { label: '60–79', min: 60, max: 79.999 },
-    { label: '80–100', min: 80, max: 1000 }
+    { label: '0-19', min: 0, max: 19.999 },
+    { label: '20-39', min: 20, max: 39.999 },
+    { label: '40-59', min: 40, max: 59.999 },
+    { label: '60-79', min: 60, max: 79.999 },
+    { label: '80-100', min: 80, max: 1000 }
   ];
   const scoreSpread = buckets.map(b => ({
     bucket: b.label,
