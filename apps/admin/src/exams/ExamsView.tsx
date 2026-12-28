@@ -17,6 +17,7 @@ export default function ExamsView() {
   // Form fields
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('');
+  const [examType, setExamType] = useState<'mcq' | 'speak' | 'choose_explain' | 'typing' | 'mixed'>('mcq');
   const [excelFile, setExcelFile] = useState<File | null>(null);
   const [excelStatus, setExcelStatus] = useState<string | null>(null);
   const [excelError, setExcelError] = useState<string | null>(null);
@@ -33,13 +34,14 @@ export default function ExamsView() {
     queryFn: () => api.get('/admin/exams')
   });
 
-  const handleDownloadTemplate = async () => {
+  const handleDownloadTemplate = async (typeOverride?: string) => {
+    const t = typeOverride || examType;
     try {
-      const blob = await api.get('/admin/questions/template.xlsx');
+      const blob = await api.get(`/admin/questions/template.xlsx?type=${encodeURIComponent(t)}`);
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'Elite_Questions_Template.xlsx';
+      a.download = `Elite_Template_${t}.xlsx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -547,29 +549,48 @@ export default function ExamsView() {
                   />
                 </div>
 
-                {/* Exam Question Sheet Excel Upload */}
+                {/* Exam Type Picker + Ready-Made Template */}
                 <div className="sm:col-span-2 p-4 border border-red-100 rounded-xl bg-[#fcfafa] space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <label className="block text-xs font-semibold text-[#2a2424]">Question Sheet Excel (.xlsx) *</label>
+                      <label className="block text-xs font-semibold text-[#2a2424]">Exam Type &amp; Ready-Made Template *</label>
                       <p className="text-xs text-neutral-500 mt-0.5">
-                        Supports mixed or single-type exams using the <code>type</code> column:
+                        {examType === 'mcq' || examType === 'typing'
+                          ? 'Instant server grading — results & emails can go out immediately after the exam ends.'
+                          : 'Uses Service 2 (MiniLM) scoring + teacher review before publishing & emailing results.'}
                       </p>
-                      <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-white border border-red-200 text-[#2a2424]">mcq</span>
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-brand-50 border border-red-200 text-brand-700">speak</span>
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-brand-50 border border-red-200 text-brand-700">choose_explain</span>
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">typing</span>
-                      </div>
                     </div>
 
                     <button
                       type="button"
-                      onClick={handleDownloadTemplate}
+                      onClick={() => handleDownloadTemplate(examType)}
                       className="btn-soft btn-sm self-start"
                     >
-                      Download Template
+                      Download {examType.toUpperCase()} Template
                     </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {([
+                      { id: 'mcq', label: 'MCQ Only (Instant)' },
+                      { id: 'speak', label: 'Speaking (Review)' },
+                      { id: 'choose_explain', label: 'Choose & Explain (Review)' },
+                      { id: 'typing', label: 'Typing Test (Instant)' },
+                      { id: 'mixed', label: 'Mixed (Review)' }
+                    ] as const).map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setExamType(opt.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                          examType === opt.id
+                            ? 'bg-brand-600 text-white border-brand-600'
+                            : 'bg-white text-[#2a2424] border-red-200 hover:bg-red-50'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
 
                   <div>

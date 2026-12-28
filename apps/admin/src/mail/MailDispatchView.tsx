@@ -45,6 +45,13 @@ export default function MailDispatchView() {
     refetchInterval: 4000
   });
 
+  // Live Service 2 (Scorer, Analytics & Mail Worker) status
+  const { data: scorerHealth, refetch: refetchScorerHealth, isFetching: checkingScorer } = useQuery({
+    queryKey: ['adminScorerHealth'],
+    queryFn: () => api.get('/admin/scorer/health'),
+    refetchInterval: 10000
+  });
+
   const students = mailStatus?.students || [];
 
   // Filtering
@@ -189,6 +196,44 @@ export default function MailDispatchView() {
             ))}
           </select>
         </div>
+      </div>
+
+      {/* Live Service 2 Worker Status (Single Shared Worker — No Duplicate Services) */}
+      <div className="p-4 bg-white rounded-xl border border-red-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center space-x-3">
+          <span className={`w-2.5 h-2.5 rounded-full ${
+            scorerHealth?.status === 'online'
+              ? 'bg-emerald-500'
+              : scorerHealth?.status === 'sleeping'
+              ? 'bg-amber-400'
+              : 'bg-neutral-300'
+          }`}></span>
+          <div>
+            <div className="text-xs font-bold uppercase tracking-wide text-[#2a2424]">
+              Service 2 — Marking, Analytics &amp; Mail Worker
+            </div>
+            <div className="text-xs text-neutral-500">
+              {scorerHealth?.status === 'online' ? (
+                <>
+                  Online · {scorerHealth.isDraining ? 'Scoring active' : 'Idle & ready'}
+                  {scorerHealth.memoryMb ? ` · RAM ${scorerHealth.memoryMb.rss} MB (heap ${scorerHealth.memoryMb.heapUsed} MB)` : ''}
+                </>
+              ) : scorerHealth?.status === 'sleeping' ? (
+                'Sleeping (auto-wakes on Publish / Start Scoring, ~60s)'
+              ) : (
+                'Not configured (running locally)'
+              )}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => refetchScorerHealth()}
+          disabled={checkingScorer}
+          className="btn-secondary btn-sm self-start sm:self-auto"
+        >
+          {checkingScorer ? 'Checking...' : 'Check / Wake Service 2'}
+        </button>
       </div>
 
       {/* Top Section: Quick Test Email Tool */}

@@ -10,6 +10,38 @@ import { getObject, isStorageAvailable } from '../../lib/storage.js';
 const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.addHook('preHandler', requireRole('admin'));
 
+  // 0. GET /api/admin/scorer/health (live Service 2 status for Admin Mail & Speaking views)
+  fastify.get('/admin/scorer/health', async (_request, reply) => {
+    const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
+    const checkedAt = new Date().toISOString();
+    if (!scorerUrl) {
+      return reply.send({ configured: false, status: 'not_configured', checkedAt });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(`${scorerUrl}/healthz`, { signal: controller.signal });
+      if (!res.ok) {
+        return reply.send({ configured: true, url: scorerUrl, status: 'sleeping', checkedAt });
+      }
+      const data = (await res.json()) as any;
+      return reply.send({
+        configured: true,
+        url: scorerUrl,
+        status: 'online',
+        service: data.service || 'elite-mocktest-scorer',
+        isDraining: Boolean(data.isDraining),
+        memoryMb: data.memoryMb || null,
+        checkedAt
+      });
+    } catch {
+      return reply.send({ configured: true, url: scorerUrl, status: 'sleeping', checkedAt });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // 1. POST /api/admin/exams/:id/speaking/start-scoring
   fastify.post('/admin/exams/:id/speaking/start-scoring', async (request, reply) => {
     const { id } = request.params as { id: string };

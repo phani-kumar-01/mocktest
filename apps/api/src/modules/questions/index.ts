@@ -164,8 +164,11 @@ export async function parseQuestionsExcel(fileBuffer: Buffer): Promise<{
 const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.addHook('preHandler', requireRole('admin'));
 
-  // 1. GET /api/admin/questions/template.xlsx
-  fastify.get('/admin/questions/template.xlsx', async (_request, reply) => {
+  // 1. GET /api/admin/questions/template.xlsx?type=mcq|speak|choose_explain|typing|mixed
+  fastify.get('/admin/questions/template.xlsx', async (request, reply) => {
+    const rawType = String(((request.query as any)?.type || 'mixed')).toLowerCase();
+    const templateType = ['mcq', 'speak', 'choose_explain', 'typing', 'mixed'].includes(rawType) ? rawType : 'mixed';
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'Elite Mock Test';
 
@@ -196,68 +199,118 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
 
     sheet1.getRow(1).font = { bold: true };
 
-    sheet1.addRow({
-      topic: 'Lists',
-      subtopic: 'Slicing',
-      question: 'What is the output of the following python code snippet?',
-      code: 'nums = [10, 20, 30, 40, 50]\nprint(nums[1:4])',
-      code_lang: 'python',
-      option_a: '[10, 20, 30]',
-      option_b: '[20, 30, 40]',
-      option_c: '[20, 30, 40, 50]',
-      option_d: '[10, 20, 30, 40]',
-      correct: 'B',
-      marks: 1,
-      negative: 0,
-      explanation: 'Slicing from index 1 to 4 extracts items at indices 1, 2, and 3.',
-      type: 'mcq',
-      explain_on: '',
-      prep_seconds: 30,
-      speak_seconds: 120,
-      key_points: ''
-    });
+    const mcqRows = [
+      {
+        topic: 'Lists', subtopic: 'Slicing',
+        question: 'What is the output of the following python code snippet?',
+        code: 'nums = [10, 20, 30, 40, 50]\nprint(nums[1:4])', code_lang: 'python',
+        option_a: '[10, 20, 30]', option_b: '[20, 30, 40]', option_c: '[20, 30, 40, 50]', option_d: '[10, 20, 30, 40]',
+        correct: 'B', marks: 1, negative: 0,
+        explanation: 'Slicing from index 1 to 4 extracts items at indices 1, 2, and 3.',
+        type: 'mcq', explain_on: '', prep_seconds: 0, speak_seconds: 0, key_points: ''
+      },
+      {
+        topic: 'Functions', subtopic: 'Recursion',
+        question: 'Which base condition correctly terminates factorial(n)?',
+        code: '', code_lang: 'python',
+        option_a: 'if n == 0 or n == 1: return 1', option_b: 'if n < 0: return 0', option_c: 'if n == 2: return 2', option_d: 'while n > 0: n -= 1',
+        correct: 'A', marks: 2, negative: 0.5,
+        explanation: '0! and 1! are both 1, serving as base cases.',
+        type: 'mcq', explain_on: '', prep_seconds: 0, speak_seconds: 0, key_points: ''
+      },
+      {
+        topic: 'Dictionaries', subtopic: 'Access',
+        question: 'Which method safely returns None when a key is missing in a Python dict?',
+        code: '', code_lang: 'python',
+        option_a: 'd[key]', option_b: 'd.find(key)', option_c: 'd.get(key)', option_d: 'd.pop(key)',
+        correct: 'C', marks: 1, negative: 0,
+        explanation: 'dict.get(key) returns None (or a default) without raising KeyError.',
+        type: 'mcq', explain_on: '', prep_seconds: 0, speak_seconds: 0, key_points: ''
+      }
+    ];
 
-    sheet1.addRow({
-      topic: 'Functions',
-      subtopic: 'Recursion',
-      question: 'Which base condition correctly terminates factorial(n)?',
-      code: '',
-      code_lang: 'python',
-      option_a: 'if n == 0 or n == 1: return 1',
-      option_b: 'if n < 0: return 0',
-      option_c: 'if n == 2: return 2',
-      option_d: 'while n > 0: n -= 1',
-      correct: 'A',
-      marks: 2,
-      negative: 0.5,
-      explanation: '0! and 1! are both 1, serving as base cases.',
-      type: 'mcq',
-      explain_on: '',
-      prep_seconds: 30,
-      speak_seconds: 120,
-      key_points: ''
-    });
+    const speakRows = [
+      {
+        topic: 'Stacks', subtopic: 'Basics',
+        question: 'Explain how a stack works and give one real-world example.',
+        code: '', code_lang: 'python',
+        option_a: '', option_b: '', option_c: '', option_d: '',
+        correct: '', marks: 4, negative: 0, explanation: '',
+        type: 'speak', explain_on: '', prep_seconds: 30, speak_seconds: 90,
+        key_points: 'Last In First Out principle:2 | push and pop operations:1 | valid real-world example:1'
+      },
+      {
+        topic: 'Tuples', subtopic: 'Immutability',
+        question: 'How is a Python tuple different from a list?',
+        code: '', code_lang: 'python',
+        option_a: '', option_b: '', option_c: '', option_d: '',
+        correct: '', marks: 2, negative: 0, explanation: '',
+        type: 'speak', explain_on: '', prep_seconds: 20, speak_seconds: 60,
+        key_points: 'Tuples are immutable:1 | Lists are mutable and use square brackets:1'
+      },
+      {
+        topic: 'HR', subtopic: 'Communication',
+        question: 'Introduce yourself and describe one technical project you built.',
+        code: '', code_lang: 'text',
+        option_a: '', option_b: '', option_c: '', option_d: '',
+        correct: '', marks: 3, negative: 0, explanation: '',
+        type: 'speak', explain_on: '', prep_seconds: 30, speak_seconds: 120,
+        key_points: 'Clear background introduction:1 | Project goal or problem:1 | Your role and tech stack:1'
+      }
+    ];
 
-    sheet1.addRow({
-      topic: 'Stacks',
-      subtopic: 'Basics',
-      question: 'Explain how a stack works and give a real-world example.',
-      code: '',
-      code_lang: 'python',
-      option_a: '',
-      option_b: '',
-      option_c: '',
-      option_d: '',
-      correct: '',
-      marks: 4,
-      negative: 0,
-      explanation: '',
-      type: 'speak',
-      explain_on: '',
-      prep_seconds: 30,
-      speak_seconds: 120,
-      key_points: 'Last In First Out principle:2 | push and pop operations:1 | valid example:1'
-    });
+    const chooseExplainRows = [
+      {
+        topic: 'Tuples', subtopic: 'Properties',
+        question: 'Which statement about a Python tuple is FALSE? Pick the wrong one and explain why.',
+        code: '', code_lang: 'python',
+        option_a: 'Tuples are ordered', option_b: 'Tuples allow duplicate values', option_c: 'Tuples are mutable', option_d: 'Tuples support indexing',
+        correct: 'C', marks: 2, negative: 0, explanation: 'Tuples are immutable; elements cannot be modified after creation.',
+        type: 'choose_explain', explain_on: 'C', prep_seconds: 20, speak_seconds: 60,
+        key_points: 'Tuples are immutable:1 | Cannot modify elements after creation:1'
+      },
+      {
+        topic: 'Networks', subtopic: 'TCP vs UDP',
+        question: 'Which statement about TCP is FALSE? Pick the wrong option and explain why.',
+        code: '', code_lang: 'text',
+        option_a: 'TCP is connection-oriented', option_b: 'TCP guarantees delivery order', option_c: 'TCP is connectionless with no handshake', option_d: 'TCP performs error checking',
+        correct: 'C', marks: 2, negative: 0, explanation: 'TCP uses a 3-way handshake; UDP is connectionless.',
+        type: 'choose_explain', explain_on: 'C', prep_seconds: 20, speak_seconds: 60,
+        key_points: 'TCP uses a handshake and is connection-oriented:1 | UDP is connectionless:1'
+      }
+    ];
+
+    const typingRows = [
+      {
+        topic: 'Typing', subtopic: 'Speed & Accuracy',
+        question: 'Type the passage below accurately within the time limit.',
+        code: 'Clean code is simple and direct. Clear names and small functions make programs easy to read, debug, and maintain over time.',
+        code_lang: 'text',
+        option_a: '', option_b: '', option_c: '', option_d: '',
+        correct: '', marks: 5, negative: 0, explanation: 'Scored server-side using WPM and character accuracy.',
+        type: 'typing', explain_on: '', prep_seconds: 0, speak_seconds: 0, key_points: ''
+      },
+      {
+        topic: 'Typing', subtopic: 'Python Syntax',
+        question: 'Type the following Python function accurately.',
+        code: 'def binary_search(arr, target):\n    lo, hi = 0, len(arr) - 1\n    while lo <= hi:\n        mid = (lo + hi) // 2\n        if arr[mid] == target:\n            return mid\n        elif arr[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    return -1',
+        code_lang: 'python',
+        option_a: '', option_b: '', option_c: '', option_d: '',
+        correct: '', marks: 5, negative: 0, explanation: 'Scored server-side using WPM and character accuracy.',
+        type: 'typing', explain_on: '', prep_seconds: 0, speak_seconds: 0, key_points: ''
+      }
+    ];
+
+    const selectedRows =
+      templateType === 'mcq' ? mcqRows
+      : templateType === 'speak' ? speakRows
+      : templateType === 'choose_explain' ? chooseExplainRows
+      : templateType === 'typing' ? typingRows
+      : [...mcqRows.slice(0, 2), speakRows[0], chooseExplainRows[0], typingRows[0]];
+
+    for (const row of selectedRows) {
+      sheet1.addRow(row);
+    }
 
     for (let r = 2; r <= 500; r++) {
       sheet1.getCell(`J${r}`).dataValidation = {
@@ -266,15 +319,15 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
         formulae: ['"A,B,C,D"'],
         showErrorMessage: true,
         errorTitle: 'Invalid Option',
-        error: 'Must be A, B, C, or D (leave blank for speak)'
+        error: 'Must be A, B, C, or D (leave blank for speak/typing)'
       };
       sheet1.getCell(`N${r}`).dataValidation = {
         type: 'list',
         allowBlank: true,
-        formulae: ['"mcq,speak,choose_explain"'],
+        formulae: ['"mcq,speak,choose_explain,typing"'],
         showErrorMessage: true,
         errorTitle: 'Invalid Type',
-        error: 'Must be mcq, speak, or choose_explain'
+        error: 'Must be mcq, speak, choose_explain, or typing'
       };
     }
 
@@ -288,21 +341,21 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
     sheet2.addRow({ col: 'topic', req: 'YES', desc: 'Main subject topic, e.g. Lists, Loops, Functions (defaults to General)' });
     sheet2.addRow({ col: 'subtopic', req: 'NO', desc: 'Subtopic/concept name' });
     sheet2.addRow({ col: 'question', req: 'YES', desc: 'Full question text. Markdown supported.' });
-    sheet2.addRow({ col: 'code', req: 'NO', desc: 'Optional code snippet. Preserves line breaks.' });
+    sheet2.addRow({ col: 'code', req: 'NO', desc: 'Optional code snippet. For typing questions, this is the exact passage to type.' });
     sheet2.addRow({ col: 'code_lang', req: 'NO', desc: 'Language for syntax highlighting (default python).' });
-    sheet2.addRow({ col: 'option_a..d', req: 'YES', desc: 'Four distinct options A, B, C, and D.' });
-    sheet2.addRow({ col: 'correct', req: 'YES', desc: 'The correct choice: A, B, C, or D.' });
+    sheet2.addRow({ col: 'option_a..d', req: 'mcq/choose_explain', desc: 'Four distinct options A, B, C, and D.' });
+    sheet2.addRow({ col: 'correct', req: 'mcq/choose_explain', desc: 'The correct choice: A, B, C, or D.' });
     sheet2.addRow({ col: 'marks', req: 'NO', desc: 'Score if correct (default 1).' });
     sheet2.addRow({ col: 'negative', req: 'NO', desc: 'Penalty if wrong (default 0).' });
     sheet2.addRow({ col: 'explanation', req: 'NO', desc: 'Explanation shown in student review PDF.' });
-    sheet2.addRow({ col: 'type', req: 'NO', desc: 'Question type: mcq (default), speak, or choose_explain.' });
+    sheet2.addRow({ col: 'type', req: 'NO', desc: 'Question type: mcq (default), speak, choose_explain, or typing.' });
     sheet2.addRow({ col: 'explain_on', req: 'choose_explain', desc: 'Original option key (A/B/C/D) that opens the speaking panel.' });
     sheet2.addRow({ col: 'prep_seconds', req: 'NO', desc: 'Preparation timer before speaking (default 30).' });
     sheet2.addRow({ col: 'speak_seconds', req: 'NO', desc: 'Speaking timer duration (default 120).' });
     sheet2.addRow({ col: 'key_points', req: 'speak/choose_explain', desc: 'Format: "point:marks | point:marks". Required for speaking questions.' });
 
     reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    reply.header('Content-Disposition', 'attachment; filename="Elite_Questions_Template.xlsx"');
+    reply.header('Content-Disposition', `attachment; filename="Elite_Template_${templateType}.xlsx"`);
 
     const buffer = await workbook.xlsx.writeBuffer();
     return reply.send(buffer);
