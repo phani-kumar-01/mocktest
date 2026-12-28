@@ -113,6 +113,25 @@ Optional environment tuning:
 - `SPEAKING_BORDERLINE_BAND` (default `0.05`)
 - `SPEAKING_WINDOW_SIZE` (default `40`) / `SPEAKING_WINDOW_STEP` (default `20`)
 
+### Dual Scoring Engines: MiniLM vs OpenRouter Batch LLM
+
+In **Speaking Review**, teachers can choose between two engines before clicking run:
+
+1. **`Engine: MiniLM (Local)`** — runs `@huggingface/transformers` (`Xenova/all-MiniLM-L6-v2`, `q8`) locally on the Scorer service (free, unlimited, no external API quota).
+2. **`Engine: OpenRouter (Batch LLM)`** — converts all unfinalized non-empty student answers per question into collision-proof anonymous batches (`A0542` codes, never sending student names/emails/full roll numbers):
+   - Default model: `nvidia/nemotron-3.5-lightning:free` (`batchSize: 25`, `reasoning: { enabled: false }`, `90s` timeout, retry on `429` or missing IDs).
+   - **Verification & cross-check:** clamps every score to `[0, maxMarks]`, saves `pointResults.llmVerdict` (model, feedback, per-point reasons), keeps the prior `minilmScore`, and flags `contradiction` (opposite-meaning trap) or `llm_minilm_mismatch` (`> 25%` delta).
+   - **Approval gate:** OpenRouter **always** writes `status: "review"` — it never auto-finalizes grades without teacher approval. Teachers can compare `MiniLM` vs `LLM` side-by-side in the review modal and one-click approve unflagged answers via **Approve Clean** (`POST /api/admin/exams/:id/speaking/approve-clean`).
+   - **PDF freshness guard:** Student PDF scorecards (`GET /api/admin/exams/:id/students/:studentId/report.pdf`) include every question (MCQ, speaking, choose-and-explain, typing, code snippets), use versioned cache keys (`reports/{examId}/{studentId}_{computedAtMs}.pdf`), and return `409 REPORT_PENDING_REVIEW` until all reviews are finalized (teachers can preview drafts with `?allowPending=1`). Class summary PDFs are available at `GET /api/admin/exams/:id/report.pdf`.
+
+OpenRouter environment variables (set on **both** the API and Scorer services):
+```env
+LLM_JUDGE_PROVIDER=openrouter
+LLM_JUDGE_MODEL=nvidia/nemotron-3.5-lightning:free
+LLM_JUDGE_API_KEY=<your-openrouter-key>
+```
+*(Free-tier note: OpenRouter standard free accounts allow 50 requests/day; check remaining quota anytime via `GET https://openrouter.ai/api/v1/key`. For `groq`, set `LLM_JUDGE_PROVIDER=groq` and `LLM_JUDGE_MODEL=openai/gpt-oss-20b`.)*
+
 Docker note: `deploy/Dockerfile.api` uses `node:20-slim` (Debian slim) because `@huggingface/transformers` requires native libraries (`onnxruntime-node`, `sharp`).
 
 ---

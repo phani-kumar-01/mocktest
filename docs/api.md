@@ -54,7 +54,8 @@ Base path `/api`. JSON everywhere (except file uploads/downloads). Errors: `{ "e
 - `GET /admin/exams/:id/speaking/scoring-status` — counts and active state
 - `POST /admin/exams/:id/speaking/start-scoring` — start post-exam auto-grading
 - `POST /admin/exams/:id/speaking/retry-failed` — re-queue failed spoken answers
-- `POST /admin/exams/:id/speaking/batch-judge` — run secondary automated review
+- `POST /admin/exams/:id/speaking/batch-judge` — `{includeFinal?, batchSize?}` run OpenRouter/Groq bulk LLM judging over all unfinalized non-empty answers in anonymous `A0542`-coded batches (default `batchSize: 25` for OpenRouter, `50` otherwise). Clamps scores to `[0, maxMarks]`, saves `pointResults.llmVerdict` + `minilmScore`, flags `contradiction` & `llm_minilm_mismatch` (>25% delta), keeps `status: "review"` for teacher approval. Returns `{examId, provider, model, batchSize, batchesProcessed, judgedCount, ungradedCount, skippedFinalCount, skippedEmptyCount, skippedNoRubricCount, contradictionCount, mismatchCount}`
+- `POST /admin/exams/:id/speaking/approve-clean` — approve all unflagged `review` answers (ignoring informational `llm_judged`) in one batch, recompute affected attempts once each, and invalidate PDF caches -> `{approvedCount, attemptsRecomputed}`
 - `GET /admin/exams/:id/speaking/reviews` — list all spoken responses for review
 - `GET /admin/exams/:id/speaking/calibration` — auto-grade match metrics vs. teacher scores
 - `PUT /admin/speaking/:id/review` — `{finalScore, teacherNote?}` -> confirm score & recalculate
@@ -76,5 +77,6 @@ Base path `/api`. JSON everywhere (except file uploads/downloads). Errors: `{ "e
 - `POST /admin/exams/:id/students/:studentId/mail/send-now` — generate report and send immediately
 - `GET /admin/exams/:id/mail-status` — delivery summary and per-student status
 - `POST /admin/exams/:id/mail/retry-failed` — retry failed sends
-- `GET /admin/exams/:id/students/:studentId/report.pdf` — generate/download PDF scorecard
+- `GET /admin/exams/:id/report.pdf` — generate/stream class-wide summary PDF (KPIs, score distribution, topic mastery bars, hardest questions, leaderboard)
+- `GET /admin/exams/:id/students/:studentId/report.pdf` — generate/download finalized full-question student PDF (`?force=1` bypasses versioned cache, `?allowPending=1` allows teacher draft preview). Returns `409 REPORT_PENDING_REVIEW` if speaking/explain reviews are not yet finalized.
 - `POST /admin/mail/test` — `{to}` send a test email
