@@ -254,7 +254,7 @@ export default function ExamsView() {
                     </div>
                     <p className="text-xs text-neutral-500">
                       {exam.subject ? <><span className="font-semibold text-[#2a2424]">{exam.subject}</span> • </> : null}
-                      Duration: {exam.durationMinutes}m {exam.extraMinutes > 0 ? `(+${exam.extraMinutes}m extra)` : ''} • Policy: <span className="font-medium text-[#2a2424]">{exam.joinPolicy}</span> • MCQs: <span className="font-medium text-[#2a2424]">{qCount}</span>
+                      Duration: {exam.durationMinutes}m {exam.extraMinutes > 0 ? `(+${exam.extraMinutes}m extra)` : ''} • Policy: <span className="font-medium text-[#2a2424]">{exam.joinPolicy}</span> • Questions: <span className="font-medium text-[#2a2424]">{qCount}</span>
                       {exam.sourceFilename ? ` (${exam.sourceFilename})` : ''}
                     </p>
                   </div>
@@ -330,11 +330,27 @@ export default function ExamsView() {
                     </button>
 
                     <button
+                      onClick={() => navigate(`/admin/speaking?examId=${exam.id}`)}
+                      className="btn-secondary btn-sm"
+                    >
+                      Speaking Review
+                    </button>
+
+                    <button
                       onClick={() => navigate(`/admin/results?examId=${exam.id}`)}
                       className="btn-soft btn-sm"
                     >
                       Results
                     </button>
+
+                    {isEnded && (
+                      <button
+                        onClick={() => navigate(`/admin/mail?examId=${exam.id}`)}
+                        className="btn-secondary btn-sm"
+                      >
+                        Mail
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -531,14 +547,20 @@ export default function ExamsView() {
                   />
                 </div>
 
-                {/* Exam MCQ Excel Upload */}
+                {/* Exam Question Sheet Excel Upload */}
                 <div className="sm:col-span-2 p-4 border border-red-100 rounded-xl bg-[#fcfafa] space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <label className="block text-xs font-semibold text-[#2a2424]">MCQ Excel Spreadsheet (.xlsx) *</label>
+                      <label className="block text-xs font-semibold text-[#2a2424]">Question Sheet Excel (.xlsx) *</label>
                       <p className="text-xs text-neutral-500 mt-0.5">
-                        Questions uploaded here belong only to this exam and its analytics.
+                        Supports mixed or single-type exams using the <code>type</code> column:
                       </p>
+                      <div className="flex flex-wrap gap-1.5 mt-1.5">
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-white border border-red-200 text-[#2a2424]">mcq</span>
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-brand-50 border border-red-200 text-brand-700">speak</span>
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-brand-50 border border-red-200 text-brand-700">choose_explain</span>
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700">typing</span>
+                      </div>
                     </div>
 
                     <button

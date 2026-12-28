@@ -17,6 +17,19 @@ const escapeHtml = (s: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
+function triggerScorerMailDispatch(examId: string, log?: { warn: (obj: any, msg: string) => void }) {
+  const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
+  if (!scorerUrl) return;
+  fetch(`${scorerUrl}/internal/mail/${examId}/dispatch`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(process.env.SCORER_API_KEY ? { 'x-scorer-key': process.env.SCORER_API_KEY } : {})
+    },
+    body: '{}'
+  }).catch(err => log?.warn({ err }, 'Failed to wake Service 2 mail dispatcher'));
+}
+
 export function buildReportEmailHtml(params: {
   studentName: string;
   rollNo: string;
@@ -368,6 +381,10 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       enqueued++;
     }
 
+    if (enqueued > 0) {
+      triggerScorerMailDispatch(id, fastify.log);
+    }
+
     return reply.send({
       success: true,
       enqueuedCount: enqueued,
@@ -458,6 +475,10 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
         eq(schema.mailQueue.status, 'failed')
       ))
       .returning({ id: schema.mailQueue.id });
+
+    if (updated.length > 0) {
+      triggerScorerMailDispatch(id, fastify.log);
+    }
 
     return reply.send({ retriedCount: updated.length });
   });

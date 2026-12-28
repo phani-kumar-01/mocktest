@@ -5,6 +5,7 @@ import { useStudentExamStore } from './store.js';
 import QuestionPalette from './Palette.js';
 import SubmitModal from './SubmitModal.js';
 import SpeakingPanel from './SpeakingPanel.js';
+import TypingPanel from './TypingPanel.js';
 import { shouldOpenExplainPanel } from './lib/speech.js';
 import { formatSecondsToTime } from './lib/time.js';
 
@@ -15,6 +16,7 @@ interface ExamProps {
 
 export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   const {
+    attemptId,
     questions,
     currentIndex,
     answers,
@@ -486,9 +488,15 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
               )}
             </div>
 
-            {/* Options & Speaking Response */}
+            {/* Options, Speaking, or Typing Response */}
             <div className="flex flex-col space-y-3">
-              {currentQ.type !== 'speak' && (
+              {currentQ.type === 'typing' && attemptId ? (
+                <TypingPanel
+                  attemptId={attemptId}
+                  qid={currentQ.qid}
+                  referenceText={currentQ.codeSnippet || currentQ.bodyMd}
+                />
+              ) : currentQ.type !== 'speak' && (
                 <>
                   <div className="text-sm font-bold uppercase text-black mb-1">Select one option:</div>
 

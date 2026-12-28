@@ -61,6 +61,13 @@ export default function ResultsView() {
     enabled: !!selectedExamId && (activeTab === 'heatmap' || activeTab === 'table' || activeTab === 'charts')
   });
 
+  // Service 2 Post-Exam Analytics Query (score spread, hardest Qs, speaking & typing summaries)
+  const { data: service2Analytics } = useQuery({
+    queryKey: ['adminExamAnalytics', selectedExamId],
+    queryFn: () => api.get(`/admin/exams/${selectedExamId}/analytics`),
+    enabled: !!selectedExamId && activeTab === 'charts'
+  });
+
   // Student Drilldown Query
   const { data: studentAnalysis } = useQuery({
     queryKey: ['adminStudentAnalysis', selectedExamId, selectedStudentId],
@@ -411,7 +418,59 @@ export default function ResultsView() {
 
       {/* Tab 3: Charts */}
       {activeTab === 'charts' && summary && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="space-y-6">
+          {service2Analytics && (
+            <div className="bg-white rounded-xl border border-red-100 p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-50 pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-[#2a2424] uppercase tracking-wide">Post-Exam Analytics (Service 2)</h3>
+                  <p className="text-xs text-neutral-500">
+                    Generated {new Date(service2Analytics.generatedAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <span className="px-2.5 py-1 rounded-full bg-brand-50 text-brand-700 border border-red-100 font-semibold">
+                    Speaking Queue: {service2Analytics.speakingReviewQueue?.review ?? 0} to review / {service2Analytics.speakingReviewQueue?.flaggedCount ?? 0} flagged
+                  </span>
+                  {service2Analytics.typingSummary?.responses > 0 && (
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                      Typing: {service2Analytics.typingSummary.avgWpm} WPM · {service2Analytics.typingSummary.avgAccuracyPct}% acc
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {Array.isArray(service2Analytics.scoreSpread) && service2Analytics.scoreSpread.length > 0 && (
+                <div className="grid grid-cols-5 gap-3">
+                  {service2Analytics.scoreSpread.map((b: any) => (
+                    <div key={b.bucket} className="p-3 rounded-lg bg-[#fcfafa] border border-red-100 text-center">
+                      <div className="text-lg font-bold text-[#2a2424] tabular-nums">{b.count}</div>
+                      <div className="text-[11px] text-neutral-500 font-medium">{b.bucket}%</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {Array.isArray(service2Analytics.hardestQuestions) && service2Analytics.hardestQuestions.length > 0 && (
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold text-neutral-600 uppercase">Hardest Questions</p>
+                  <div className="divide-y divide-red-50 border border-red-100 rounded-lg overflow-hidden">
+                    {service2Analytics.hardestQuestions.slice(0, 5).map((q: any) => (
+                      <div key={q.questionId} className="px-4 py-2.5 bg-white flex items-center justify-between gap-4 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-semibold text-brand-700 mr-2">[{q.type}]</span>
+                          <span className="font-medium text-[#2a2424]">{q.topic}:</span>{' '}
+                          <span className="text-neutral-600 truncate">{q.promptPreview}</span>
+                        </div>
+                        <span className="shrink-0 font-mono font-bold text-[#2a2424]">{q.correctRatePct}%</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white p-6 rounded border border-black space-y-3">
             <h4 className="font-bold text-black text-base uppercase">Score Distribution</h4>
             <div className="h-64">
@@ -443,6 +502,7 @@ export default function ResultsView() {
               </ResponsiveContainer>
             </div>
           </div>
+        </div>
         </div>
       )}
 
