@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 import { api, apiUrl } from '../lib/api.js';
 
 interface ReviewItem {
   id: string;
   attemptId: string;
   questionId: string;
+  studentId: string;
   rollNo: string;
   studentName: string;
   questionBody: string;
@@ -42,16 +44,18 @@ interface ReviewItem {
   teacherNote?: string | null;
 }
 
+const stripMdBold = (s: string) => s.replace(/\*\*(.*?)\*\*/g, '$1');
+
 export default function SpeakingReviewView() {
   const queryClient = useQueryClient();
-  const [selectedExamId, setSelectedExamId] = useState<string>('');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [selectedExamId, setSelectedExamId] = useState<string>(() => searchParams.get('examId') || '');
   const [draftScores, setDraftScores] = useState<Record<string, string>>({});
   const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<'all' | 'flagged' | 'review' | 'final' | 'failed'>('all');
-  const [groupByQuestion, setGroupByQuestion] = useState(false);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
   const [searchQuery, setSearchQuery] = useState('');
-  const [visibleLimit, setVisibleLimit] = useState(20);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [bulkApproving, setBulkApproving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
 
@@ -62,20 +66,18 @@ export default function SpeakingReviewView() {
     refetchInterval: 10000
   });
 
-  const { data: examsData } = useQuery({
+  const { data: exams = [] } = useQuery({
     queryKey: ['adminExams'],
     queryFn: () => api.get('/admin/exams')
   });
 
-  const exams: any[] = Array.isArray(examsData) ? examsData : (examsData?.exams || []);
   const activeExamId = selectedExamId || exams[0]?.id || '';
 
-  // Poll every 60s — also keeps free Render awake while scoring runs
   const { data: statusData } = useQuery({
     queryKey: ['speakingScoringStatus', activeExamId],
     queryFn: () => api.get(`/admin/exams/${activeExamId}/speaking/scoring-status`),
     enabled: Boolean(activeExamId),
-    refetchInterval: 60_000
+    refetchInterval: (query: any) => (query?.state?.data?.scoringActive ? 4000 : false)
   });
 
   const { data: reviewsData, isLoading } = useQuery({
@@ -84,14 +86,21 @@ export default function SpeakingReviewView() {
     enabled: Boolean(activeExamId)
   });
 
+  const { data: calibration } = useQuery({
+    queryKey: ['speakingCalibration', activeExamId],
+    queryFn: () => api.get(`/admin/exams/${activeExamId}/speaking/calibration`),
+    enabled: Boolean(activeExamId)
+  });
+
   const startScoring = useMutation({
     mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/start-scoring`),
     onSuccess: () => {
-      setFeedback({ type: 'ok', msg: 'Scoring started. Progress refreshes every 60 seconds.' });
+      setFeedback({ type: 'ok', msg: 'Scoring started! Service 2 is processing spoken answers in the background.' });
       queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
+      queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
     },
     onError: (err: any) => {
-      setFeedback({ type: 'err', msg: err?.message || 'Could not start scoring.' });
+      setFeedback({ type: 'err', msg: err?.message || 'Failed to start scoring.' });
     }
   });
 
@@ -102,17 +111,11 @@ export default function SpeakingReviewView() {
       setFeedback({ type: 'ok', msg: 'Score saved and student result recalculated.' });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
       queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
+      queryClient.invalidateQueries({ queryKey: ['speakingCalibration', activeExamId] });
     },
     onError: (err: any) => {
       setFeedback({ type: 'err', msg: err?.message || 'Failed to save score.' });
     }
-  });
-
-  // Calibration stats (MiniLM vs teacher agreement)
-  const { data: calibration } = useQuery({
-    queryKey: ['speakingCalibration', activeExamId],
-    queryFn: () => api.get(`/admin/exams/${activeExamId}/speaking/calibration`),
-    enabled: Boolean(activeExamId)
   });
 
   const batchJudgeMutation = useMutation({
@@ -150,45 +153,74 @@ export default function SpeakingReviewView() {
   });
 
   const reviews: ReviewItem[] = reviewsData?.reviews || [];
+  const counts = statusData?.counts || { pending: 0, processing: 0, review: 0, final: 0, failed: 0, total: 0 };
   const cleanReviewables = reviews.filter(r => r.status === 'review' && (r.pointResults?.flags?.length || 0) === 0 && r.suggestedScore != null);
 
-  const filteredReviews = reviews.filter(item => {
-    if (statusFilter === 'flagged' && (item.pointResults?.flags?.length || 0) === 0) return false;
-    if (statusFilter !== 'all' && statusFilter !== 'flagged' && item.status !== statusFilter) return false;
+  // Group all spoken answers by student for scalable 50-200 student table view
+  const studentGroupsMap = new Map<string, {
+    studentId: string;
+    rollNo: string;
+    studentName: string;
+    items: ReviewItem[];
+    finalCount: number;
+    reviewCount: number;
+    flaggedCount: number;
+    failedCount: number;
+    earned: number;
+    maxTotal: number;
+  }>();
+
+  for (const item of reviews) {
+    let g = studentGroupsMap.get(item.studentId);
+    if (!g) {
+      g = {
+        studentId: item.studentId,
+        rollNo: item.rollNo,
+        studentName: item.studentName,
+        items: [],
+        finalCount: 0,
+        reviewCount: 0,
+        flaggedCount: 0,
+        failedCount: 0,
+        earned: 0,
+        maxTotal: 0
+      };
+      studentGroupsMap.set(item.studentId, g);
+    }
+    g.items.push(item);
+    g.maxTotal += item.maxMarks;
+    g.earned += item.finalScore ?? item.suggestedScore ?? 0;
+    if (item.status === 'final') g.finalCount += 1;
+    if (item.status === 'review') g.reviewCount += 1;
+    if (item.status === 'failed') g.failedCount += 1;
+    if ((item.pointResults?.flags?.length || 0) > 0) g.flaggedCount += 1;
+  }
+
+  const allStudentGroups = Array.from(studentGroupsMap.values()).sort((a, b) => {
+    // Risk-first: students with pending review or flags come first, then by roll number
+    if (a.reviewCount !== b.reviewCount) return b.reviewCount - a.reviewCount;
+    if (a.flaggedCount !== b.flaggedCount) return b.flaggedCount - a.flaggedCount;
+    return a.rollNo.localeCompare(b.rollNo);
+  });
+
+  const filteredStudentGroups = allStudentGroups.filter(g => {
+    if (statusFilter === 'flagged' && g.flaggedCount === 0) return false;
+    if (statusFilter === 'review' && g.reviewCount === 0) return false;
+    if (statusFilter === 'final' && g.finalCount < g.items.length) return false;
+    if (statusFilter === 'failed' && g.failedCount === 0) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
-      item.rollNo?.toLowerCase().includes(q) ||
-      item.studentName?.toLowerCase().includes(q) ||
-      item.topic?.toLowerCase().includes(q) ||
-      item.questionBody?.toLowerCase().includes(q)
+      g.rollNo.toLowerCase().includes(q) ||
+      g.studentName.toLowerCase().includes(q) ||
+      g.items.some(i => i.topic.toLowerCase().includes(q) || i.questionBody.toLowerCase().includes(q))
     );
   });
-  const displayedReviews = (
-    groupByQuestion
-      ? [...filteredReviews].sort((a, b) => a.questionBody.localeCompare(b.questionBody))
-      : filteredReviews
-  ).slice(0, visibleLimit);
 
-  const exportCsv = () => {
-    const header = ['RollNo', 'Name', 'Topic', 'Type', 'Status', 'Suggested', 'Final', 'MaxMarks', 'Flags', 'TeacherNote', 'Transcript'];
-    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [
-      header.join(','),
-      ...filteredReviews.map(r => [
-        r.rollNo, r.studentName, r.topic, r.questionType, r.status,
-        r.suggestedScore ?? '', r.finalScore ?? '', r.maxMarks,
-        (r.pointResults?.flags || []).join(';'), r.teacherNote ?? '', r.transcript ?? ''
-      ].map(esc).join(','))
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `speaking-reviews-${activeExamId}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const selectedStudentIdx = selectedStudentId
+    ? filteredStudentGroups.findIndex(g => g.studentId === selectedStudentId)
+    : -1;
+  const activeStudent = selectedStudentIdx >= 0 ? filteredStudentGroups[selectedStudentIdx] : null;
 
   const handleBulkApproveClean = async () => {
     if (cleanReviewables.length === 0) return;
@@ -209,10 +241,45 @@ export default function SpeakingReviewView() {
       setBulkApproving(false);
     }
   };
-  const counts = statusData?.counts || { pending: 0, processing: 0, review: 0, final: 0, failed: 0, total: 0 };
+
+  const exportCsv = () => {
+    const header = [
+      'RollNo', 'Name', 'QuestionNo', 'Topic', 'Type', 'Question', 'Status',
+      'Suggested', 'Final', 'MaxMarks', 'DurationSec', 'HasAudio',
+      'Flags', 'ReviewedBy', 'ReviewedAt', 'TeacherNote',
+      'OriginalSTT', 'EditedTranscript', 'FinalTranscript'
+    ];
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [header.join(',')];
+    for (const g of filteredStudentGroups) {
+      g.items.forEach((r, idx) => {
+        lines.push([
+          r.rollNo, r.studentName, `Q${idx + 1}`, r.topic, r.questionType, stripMdBold(r.questionBody), r.status,
+          r.suggestedScore ?? '', r.finalScore ?? '', r.maxMarks,
+          r.durationMs != null ? (r.durationMs / 1000).toFixed(1) : '',
+          r.audioKey ? 'YES' : 'NO',
+          (r.pointResults?.flags || []).join(';'),
+          r.reviewedBy ?? '',
+          r.reviewedAt ? new Date(r.reviewedAt).toLocaleString() : '',
+          r.teacherNote ?? '',
+          r.originalTranscript ?? '',
+          r.editedTranscript ?? '',
+          r.transcript ?? ''
+        ].map(esc).join(','));
+      });
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `speaking-reviews-${activeExamId}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <div className="flex items-center space-x-2.5">
@@ -241,7 +308,7 @@ export default function SpeakingReviewView() {
             </button>
           </div>
           <p className="text-sm text-neutral-500">
-            Start post-exam scoring, inspect flagged transcripts &amp; audio, and confirm every final score before publishing.
+            Click any student row to open their full speaking review overlay (Q1, Q2, Q3...).
           </p>
         </div>
 
@@ -250,6 +317,8 @@ export default function SpeakingReviewView() {
             value={activeExamId}
             onChange={(e) => {
               setSelectedExamId(e.target.value);
+              setSearchParams({ examId: e.target.value }, { replace: true });
+              setSelectedStudentId(null);
               setFeedback(null);
             }}
             className="bg-white border border-red-200 rounded-lg px-3 py-2 text-sm"
@@ -267,13 +336,13 @@ export default function SpeakingReviewView() {
             onClick={() => startScoring.mutate()}
             className="btn-primary btn-md"
           >
-            {startScoring.isPending ? 'Starting...' : 'Start Scoring'}
+            {startScoring.isPending ? 'Starting...' : statusData?.scoringActive ? 'Scoring Running...' : 'Start Scoring'}
           </button>
         </div>
       </div>
 
       {feedback && (
-        <div className={`px-4 py-3 rounded-lg border text-sm ${
+        <div className={`px-4 py-2.5 rounded-lg text-sm border ${
           feedback.type === 'ok'
             ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
             : 'bg-red-50 border-red-200 text-red-800'
@@ -288,35 +357,28 @@ export default function SpeakingReviewView() {
         </div>
       )}
 
-      {/* Progress Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
-        {[
-          { label: 'Total', value: counts.total },
-          { label: 'Pending', value: counts.pending },
-          { label: 'Processing', value: counts.processing },
-          { label: 'Needs Review', value: counts.review },
-          { label: 'Final', value: counts.final },
-          { label: 'Failed', value: counts.failed }
-        ].map(stat => (
-          <div key={stat.label} className="bg-white border border-red-100 rounded-lg p-3 text-center">
-            <div className="text-xl font-bold text-[#2a2424]">{stat.value}</div>
-            <div className="text-[11px] uppercase tracking-wide text-neutral-500 font-medium">{stat.label}</div>
-          </div>
-        ))}
-      </div>
-
-      {/* Overall % Complete Progress Bar + Calibration + Utility Actions */}
+      {/* Summary & Overall % Bar */}
       {counts.total > 0 && (
         <div className="bg-white border border-red-100 rounded-xl p-4 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[#2a2424]">
-              Scoring &amp; Review Progress: {counts.final} / {counts.total} finalized ({Math.round((counts.final / counts.total) * 100)}%)
+              {allStudentGroups.length} student(s) · {counts.final} / {counts.total} answers finalized ({Math.round((counts.final / counts.total) * 100)}%)
             </span>
             <div className="flex flex-wrap items-center gap-2">
               {calibration?.reviewedPairs > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-100 font-medium">
                   Model agreement: {calibration.exactMatchPct}% (avg Δ {calibration.avgAbsDelta})
                 </span>
+              )}
+              {cleanReviewables.length > 0 && (
+                <button type="button" onClick={handleBulkApproveClean} disabled={bulkApproving} className="btn-soft btn-sm">
+                  {bulkApproving ? 'Approving...' : `Approve Clean (${cleanReviewables.length})`}
+                </button>
+              )}
+              {counts.failed > 0 && (
+                <button type="button" onClick={() => retryFailedMutation.mutate()} disabled={retryFailedMutation.isPending} className="btn-secondary btn-sm">
+                  {retryFailedMutation.isPending ? 'Retrying...' : `Retry Failed (${counts.failed})`}
+                </button>
               )}
               <button type="button" onClick={() => batchJudgeMutation.mutate()} disabled={batchJudgeMutation.isPending} className="btn-soft btn-sm">
                 {batchJudgeMutation.isPending ? 'Judging...' : 'Bulk LLM Judge'}
@@ -345,270 +407,324 @@ export default function SpeakingReviewView() {
         </div>
       )}
 
-      {/* Search + Filter Tabs + Bulk Actions (scales to 100+ students) */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-2">
-            {([
-              { id: 'all', label: `All (${reviews.length})` },
-              { id: 'flagged', label: `Flagged (${reviews.filter(r => (r.pointResults?.flags?.length || 0) > 0).length})` },
-              { id: 'review', label: `Needs Review (${counts.review})` },
-              { id: 'final', label: `Final (${counts.final})` },
-              { id: 'failed', label: `Failed (${counts.failed})` }
-            ] as const).map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => { setStatusFilter(tab.id); setVisibleLimit(20); }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                  statusFilter === tab.id
-                    ? 'bg-brand-600 text-white border-brand-600'
-                    : 'bg-white text-[#2a2424] border-red-100 hover:bg-red-50'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {cleanReviewables.length > 0 && (
-              <button
-                type="button"
-                onClick={handleBulkApproveClean}
-                disabled={bulkApproving}
-                className="btn-soft btn-sm"
-              >
-                {bulkApproving ? 'Approving...' : `Approve Clean (${cleanReviewables.length})`}
-              </button>
-            )}
-            {counts.failed > 0 && (
-              <button
-                type="button"
-                onClick={() => retryFailedMutation.mutate()}
-                disabled={retryFailedMutation.isPending}
-                className="btn-secondary btn-sm"
-              >
-                {retryFailedMutation.isPending ? 'Retrying...' : `Retry Failed (${counts.failed})`}
-              </button>
-            )}
-          </div>
+      {/* Filter Tabs + Search */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {([
+            { id: 'all', label: `All Students (${allStudentGroups.length})` },
+            { id: 'flagged', label: `Has Flags (${allStudentGroups.filter(g => g.flaggedCount > 0).length})` },
+            { id: 'review', label: `Needs Review (${allStudentGroups.filter(g => g.reviewCount > 0).length})` },
+            { id: 'final', label: `Completed (${allStudentGroups.filter(g => g.finalCount === g.items.length).length})` },
+            { id: 'failed', label: `Failed (${allStudentGroups.filter(g => g.failedCount > 0).length})` }
+          ] as const).map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                statusFilter === tab.id
+                  ? 'bg-brand-600 text-white border-brand-600'
+                  : 'bg-white text-[#2a2424] border-red-100 hover:bg-red-50'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={e => { setSearchQuery(e.target.value); setVisibleLimit(20); }}
-            placeholder="Search by roll number, student name, topic, or question..."
-            className="w-full max-w-md px-3.5 py-2 border border-red-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-          <button
-            type="button"
-            onClick={() => setGroupByQuestion(g => !g)}
-            className={groupByQuestion ? 'btn-soft btn-sm border-brand-500' : 'btn-secondary btn-sm'}
-          >
-            {groupByQuestion ? 'Grouped by Question' : 'Group by Question'}
-          </button>
-          <div className="flex items-center space-x-1 text-xs">
-            <span className="text-neutral-500">Speed:</span>
-            {[1, 1.25, 1.5, 2].map(rate => (
-              <button
-                key={rate}
-                type="button"
-                onClick={() => setPlaybackRate(rate)}
-                className={`px-2 py-1 rounded border font-mono ${playbackRate === rate ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-[#2a2424] border-red-100'}`}
-              >
-                {rate}x
-              </button>
-            ))}
-          </div>
-        </div>
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={e => setSearchQuery(e.target.value)}
+          placeholder="Search roll no, name, or topic..."
+          className="w-full max-w-xs px-3.5 py-1.5 border border-red-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+        />
       </div>
 
+      {/* Compact Student Table (Scales cleanly to 50–200+ students) */}
       {isLoading ? (
         <div className="text-sm text-neutral-500">Loading spoken answers...</div>
-      ) : displayedReviews.length === 0 ? (
+      ) : filteredStudentGroups.length === 0 ? (
         <div className="bg-white border border-red-100 rounded-xl p-8 text-center text-neutral-500 text-sm">
-          No spoken answers match this filter.
+          No students match this filter.
         </div>
       ) : (
-        <div className="space-y-4">
-          {displayedReviews.map(item => {
-            const flags = item.pointResults?.flags || [];
-            const draftVal =
-              draftScores[item.id] !== undefined
-                ? draftScores[item.id]
-                : item.finalScore != null
-                  ? String(item.finalScore)
-                  : item.suggestedScore != null
-                    ? String(item.suggestedScore)
-                    : '0';
-
-            return (
-              <div key={item.id} className="bg-white border border-red-100 rounded-xl p-5 space-y-4 shadow-sm">
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-red-50 pb-3">
-                  <div>
-                    <div className="font-semibold text-[#2a2424]">
-                      {item.studentName} <span className="font-mono text-xs text-neutral-500">({item.rollNo})</span>
-                    </div>
-                    <div className="text-xs text-neutral-500 mt-0.5">{item.topic} &bull; {item.questionType}</div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border uppercase ${
-                      item.status === 'final'
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                        : item.status === 'failed'
-                          ? 'bg-red-50 border-red-200 text-red-700'
+        <div className="bg-white border border-red-100 rounded-xl overflow-hidden shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-[#fcfafa] border-b border-red-100 text-xs uppercase text-neutral-500">
+              <tr>
+                <th className="py-3 px-4">#</th>
+                <th className="py-3 px-4">Roll No</th>
+                <th className="py-3 px-4">Student Name</th>
+                <th className="py-3 px-4 text-center">Questions</th>
+                <th className="py-3 px-4 text-center">Flags</th>
+                <th className="py-3 px-4 text-center">Speaking Score</th>
+                <th className="py-3 px-4 text-center">Status</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-red-50">
+              {filteredStudentGroups.map((g, idx) => {
+                const isDone = g.finalCount === g.items.length;
+                return (
+                  <tr
+                    key={g.studentId}
+                    onClick={() => setSelectedStudentId(g.studentId)}
+                    className="hover:bg-red-50/40 cursor-pointer transition-colors"
+                  >
+                    <td className="py-3 px-4 font-mono text-xs text-neutral-400">{idx + 1}</td>
+                    <td className="py-3 px-4 font-mono text-xs font-semibold text-[#2a2424]">{g.rollNo}</td>
+                    <td className="py-3 px-4 font-medium text-[#2a2424]">{g.studentName}</td>
+                    <td className="py-3 px-4 text-center font-mono text-xs">{g.finalCount} / {g.items.length}</td>
+                    <td className="py-3 px-4 text-center">
+                      {g.flaggedCount > 0 ? (
+                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-50 border border-amber-200 text-amber-800">
+                          {g.flaggedCount} flagged
+                        </span>
+                      ) : (
+                        <span className="text-xs text-neutral-400">—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-4 text-center font-mono font-semibold text-[#2a2424]">
+                      {g.earned.toFixed(1)} / {g.maxTotal}
+                    </td>
+                    <td className="py-3 px-4 text-center">
+                      <span className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border uppercase ${
+                        isDone
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                           : 'bg-brand-50 border-red-100 text-brand-700'
-                    }`}>
-                      {item.status}
-                    </span>
-                    {flags.map(f => (
-                      <span key={f} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
-                        {f.replace(/_/g, ' ')}
+                      }`}>
+                        {isDone ? 'Final' : `${g.reviewCount || g.items.length - g.finalCount} Pending`}
                       </span>
-                    ))}
-                    {item.sttError && (
-                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900">
-                        STT: {item.sttError}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div className="text-sm font-medium text-[#2a2424]">{item.questionBody}</div>
-
-                {/* Transcript (with original vs edited notice if changed) */}
-                <div className="bg-[#fcfafa] border border-red-100 rounded-lg p-3 text-sm text-[#2a2424] whitespace-pre-wrap space-y-2">
-                  <div>
-                    {item.transcript?.trim() ? item.transcript : <span className="italic text-neutral-400">Empty transcript — review audio manually</span>}
-                  </div>
-                  {item.originalTranscript && item.editedTranscript && item.originalTranscript !== item.editedTranscript && (
-                    <div className="pt-2 border-t border-red-100 text-xs text-neutral-500">
-                      <strong className="text-amber-800">Original STT:</strong> {item.originalTranscript}
-                    </div>
-                  )}
-                </div>
-
-                {/* Audio Player with Playback Speed */}
-                {item.audioKey && (
-                  <div>
-                    <audio
-                      controls
-                      src={apiUrl(`/admin/speaking/${item.id}/audio`)}
-                      onPlay={e => { e.currentTarget.playbackRate = playbackRate; }}
-                      onLoadedMetadata={e => { e.currentTarget.playbackRate = playbackRate; }}
-                      className="w-full max-w-md h-9"
-                    />
-                  </div>
-                )}
-
-                {/* Key Points Breakdown */}
-                {Array.isArray(item.keyPoints) && item.keyPoints.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">Key Points</div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                      {item.keyPoints.map((kp, idx) => {
-                        const match = item.pointResults?.points?.[idx];
-                        return (
-                          <div key={idx} className="bg-white border border-red-100 rounded-lg p-2.5 text-xs space-y-1">
-                            <div className="flex justify-between gap-2">
-                              <span className="font-medium text-[#2a2424]">{kp.text}</span>
-                              <span className="font-mono text-neutral-600 shrink-0">
-                                {match ? `${match.awardedMarks}/${kp.marks}` : `—/${kp.marks}`}
-                              </span>
-                            </div>
-                            {match && (
-                              <div className="text-[11px] text-neutral-500">
-                                Status: <strong>{match.status}</strong> &bull; Similarity: {match.similarity}
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Score Editor */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-red-50">
-                  <div className="text-xs text-neutral-600">
-                    Suggested Score:{' '}
-                    <strong className="font-mono text-[#2a2424]">
-                      {item.suggestedScore != null ? `${item.suggestedScore} / ${item.maxMarks}` : 'Manual review required'}
-                    </strong>
-                    {item.reviewedBy && (
-                      <span className="ml-3 text-emerald-700">Confirmed by {item.reviewedBy}</span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {[
-                      { label: '0', val: 0 },
-                      { label: 'Half', val: Math.round((item.maxMarks / 2) * 100) / 100 },
-                      { label: 'Full', val: item.maxMarks }
-                    ].map(preset => (
+                    </td>
+                    <td className="py-3 px-4 text-right">
                       <button
-                        key={preset.label}
                         type="button"
-                        onClick={() => setDraftScores(prev => ({ ...prev, [item.id]: String(preset.val) }))}
-                        className="px-2 py-1 text-xs rounded border border-red-200 bg-white hover:bg-red-50 font-medium"
+                        onClick={(e) => { e.stopPropagation(); setSelectedStudentId(g.studentId); }}
+                        className="btn-soft btn-sm"
                       >
-                        {preset.label}
+                        Review ({g.items.length})
                       </button>
-                    ))}
-                    <input
-                      type="text"
-                      value={draftNotes[item.id] ?? item.teacherNote ?? ''}
-                      onChange={e => setDraftNotes(prev => ({ ...prev, [item.id]: e.target.value }))}
-                      placeholder="Note (optional)"
-                      className="w-36 border border-red-200 rounded-lg px-2 py-1 text-xs"
-                    />
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max={item.maxMarks}
-                      value={draftVal}
-                      onChange={(e) => setDraftScores(prev => ({ ...prev, [item.id]: e.target.value }))}
-                      className="w-20 border border-red-200 rounded-lg px-2 py-1 text-sm font-mono text-center"
-                    />
-                    <button
-                      type="button"
-                      disabled={confirmScore.isPending}
-                      onClick={() => {
-                        const val = Number(draftVal);
-                        if (!Number.isFinite(val) || val < 0 || val > item.maxMarks) {
-                          setFeedback({ type: 'err', msg: `Score must be between 0 and ${item.maxMarks}.` });
-                          return;
-                        }
-                        confirmScore.mutate({
-                          id: item.id,
-                          finalScore: val,
-                          teacherNote: draftNotes[item.id] ?? item.teacherNote ?? undefined
-                        });
-                      }}
-                      className="btn-primary btn-sm"
-                    >
-                      Confirm Score
-                    </button>
-                  </div>
-                </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Full-Screen Centered Popup Modal (Shows ALL speaking Qs for ONE student: Q1, Q2, Q3...) */}
+      {activeStudent && (
+        <div className="fixed inset-0 z-50 bg-neutral-900/55 backdrop-blur-[2px] flex items-center justify-center p-4 sm:p-6" onClick={() => setSelectedStudentId(null)}>
+          <div
+            className="bg-[#fcfafa] w-full max-w-5xl h-[92vh] rounded-2xl border border-red-200 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Overlay Header */}
+            <div className="bg-white border-b border-red-100 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-[#2a2424]">
+                  {activeStudent.studentName}
+                  <span className="ml-2 font-mono text-xs text-neutral-500">({activeStudent.rollNo})</span>
+                </h2>
+                <p className="text-xs text-neutral-500">
+                  {activeStudent.finalCount} / {activeStudent.items.length} finalized · Total: <strong>{activeStudent.earned.toFixed(1)} / {activeStudent.maxTotal}</strong>
+                </p>
               </div>
-            );
-          })}
-          {filteredReviews.length > visibleLimit && (
-            <div className="text-center pt-2">
-              <button
-                type="button"
-                onClick={() => setVisibleLimit(l => l + 20)}
-                className="btn-secondary btn-md"
-              >
-                Show More ({filteredReviews.length - visibleLimit} remaining)
-              </button>
+
+              <div className="flex items-center space-x-2">
+                <div className="flex items-center space-x-1 text-xs mr-2">
+                  <span className="text-neutral-500">Speed:</span>
+                  {[1, 1.25, 1.5, 2].map(rate => (
+                    <button
+                      key={rate}
+                      type="button"
+                      onClick={() => setPlaybackRate(rate)}
+                      className={`px-2 py-0.5 rounded border font-mono ${playbackRate === rate ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-[#2a2424] border-red-100'}`}
+                    >
+                      {rate}x
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={selectedStudentIdx <= 0}
+                  onClick={() => setSelectedStudentId(filteredStudentGroups[selectedStudentIdx - 1].studentId)}
+                  className="btn-secondary btn-sm"
+                >
+                  ← Prev
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedStudentIdx >= filteredStudentGroups.length - 1}
+                  onClick={() => setSelectedStudentId(filteredStudentGroups[selectedStudentIdx + 1].studentId)}
+                  className="btn-secondary btn-sm"
+                >
+                  Next →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStudentId(null)}
+                  className="btn-ghost btn-sm text-lg px-2"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
-          )}
+
+            {/* Overlay Scrollable Body: Q1, Q2, Q3... */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {activeStudent.items.map((item, qIdx) => {
+                const flags = item.pointResults?.flags || [];
+                const draftVal =
+                  draftScores[item.id] !== undefined
+                    ? draftScores[item.id]
+                    : item.finalScore != null
+                      ? String(item.finalScore)
+                      : item.suggestedScore != null
+                        ? String(item.suggestedScore)
+                        : '0';
+
+                return (
+                  <div key={item.id} className="bg-white border border-red-100 rounded-xl p-5 space-y-3 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-50 pb-2.5">
+                      <div className="flex items-center space-x-2">
+                        <span className="px-2 py-0.5 rounded bg-brand-600 text-white text-xs font-mono font-bold">
+                          Q{qIdx + 1}
+                        </span>
+                        <span className="text-xs font-semibold text-[#2a2424]">{item.topic} &bull; {item.questionType}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border uppercase ${
+                          item.status === 'final'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                            : item.status === 'failed'
+                              ? 'bg-red-50 border-red-200 text-red-700'
+                              : 'bg-brand-50 border-red-100 text-brand-700'
+                        }`}>
+                          {item.status}
+                        </span>
+                        {flags.map(f => (
+                          <span key={f} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
+                            {f.replace(/_/g, ' ')}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="text-sm font-medium text-[#2a2424]">{stripMdBold(item.questionBody)}</div>
+
+                    <div className="bg-[#fcfafa] border border-red-100 rounded-lg p-3 text-sm text-[#2a2424] whitespace-pre-wrap space-y-2">
+                      <div>
+                        {item.transcript?.trim() ? item.transcript : <span className="italic text-neutral-400">Empty transcript — review audio manually</span>}
+                      </div>
+                      {item.originalTranscript && item.editedTranscript && item.originalTranscript !== item.editedTranscript && (
+                        <div className="pt-2 border-t border-red-100 text-xs text-neutral-500">
+                          <strong className="text-amber-800">Original STT:</strong> {item.originalTranscript}
+                        </div>
+                      )}
+                    </div>
+
+                    {item.audioKey && (
+                      <audio
+                        controls
+                        src={apiUrl(`/admin/speaking/${item.id}/audio`)}
+                        onPlay={e => { e.currentTarget.playbackRate = playbackRate; }}
+                        onLoadedMetadata={e => { e.currentTarget.playbackRate = playbackRate; }}
+                        className="w-full h-9"
+                      />
+                    )}
+
+                    {Array.isArray(item.keyPoints) && item.keyPoints.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {item.keyPoints.map((kp, idx) => {
+                          const match = item.pointResults?.points?.[idx];
+                          return (
+                            <div key={idx} className="bg-[#fcfafa] border border-red-100 rounded-lg p-2.5 text-xs space-y-0.5">
+                              <div className="flex justify-between gap-2">
+                                <span className="font-medium text-[#2a2424]">{kp.text}</span>
+                                <span className="font-mono text-neutral-600 shrink-0">
+                                  {match ? `${match.awardedMarks}/${kp.marks}` : `—/${kp.marks}`}
+                                </span>
+                              </div>
+                              {match && (
+                                <div className="text-[11px] text-neutral-500">
+                                  {match.status} &bull; sim {match.similarity}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-red-50">
+                      <div className="text-xs text-neutral-600">
+                        Suggested:{' '}
+                        <strong className="font-mono text-[#2a2424]">
+                          {item.suggestedScore != null ? `${item.suggestedScore}/${item.maxMarks}` : 'Manual'}
+                        </strong>
+                        {item.reviewedBy && <span className="ml-2 text-emerald-700">✓ {item.reviewedBy}</span>}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                          { label: '0', val: 0 },
+                          { label: 'Half', val: Math.round((item.maxMarks / 2) * 100) / 100 },
+                          { label: 'Full', val: item.maxMarks }
+                        ].map(preset => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => setDraftScores(prev => ({ ...prev, [item.id]: String(preset.val) }))}
+                            className="px-2 py-1 text-xs rounded border border-red-200 bg-white hover:bg-red-50 font-medium"
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                        <input
+                          type="text"
+                          value={draftNotes[item.id] ?? item.teacherNote ?? ''}
+                          onChange={e => setDraftNotes(prev => ({ ...prev, [item.id]: e.target.value }))}
+                          placeholder="Note (optional)"
+                          className="w-32 border border-red-200 rounded-lg px-2 py-1 text-xs"
+                        />
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          max={item.maxMarks}
+                          value={draftVal}
+                          onChange={(e) => setDraftScores(prev => ({ ...prev, [item.id]: e.target.value }))}
+                          className="w-16 border border-red-200 rounded-lg px-2 py-1 text-xs font-mono text-center"
+                        />
+                        <button
+                          type="button"
+                          disabled={confirmScore.isPending}
+                          onClick={() => {
+                            const val = Number(draftVal);
+                            if (!Number.isFinite(val) || val < 0 || val > item.maxMarks) {
+                              setFeedback({ type: 'err', msg: `Score must be between 0 and ${item.maxMarks}.` });
+                              return;
+                            }
+                            confirmScore.mutate({
+                              id: item.id,
+                              finalScore: val,
+                              teacherNote: draftNotes[item.id] ?? item.teacherNote ?? undefined
+                            });
+                          }}
+                          className="btn-primary btn-sm"
+                        >
+                          Confirm
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       )}
     </div>

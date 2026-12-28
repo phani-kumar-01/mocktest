@@ -70,11 +70,11 @@ export default function ResultsView() {
     enabled: !!selectedExamId && (activeTab === 'heatmap' || activeTab === 'table' || activeTab === 'charts')
   });
 
-  // Service 2 Post-Exam Analytics Query (score spread, hardest Qs, speaking & typing summaries)
+  // Service 2 Post-Exam Analytics Query (always enabled so Pending Review banner works on all tabs)
   const { data: service2Analytics, refetch: refetchAnalytics, isFetching: refreshingAnalytics } = useQuery({
     queryKey: ['adminExamAnalytics', selectedExamId],
     queryFn: () => api.get(`/admin/exams/${selectedExamId}/analytics`),
-    enabled: !!selectedExamId && activeTab === 'charts'
+    enabled: !!selectedExamId
   });
 
   // Student Drilldown Query

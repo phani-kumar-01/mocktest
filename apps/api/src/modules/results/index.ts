@@ -953,6 +953,136 @@ const resultsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       });
     }
 
+    // Sheet 6: Speaking Responses (full transcripts, flags, scores, teacher notes)
+    const speakingExportRows = await db.select({
+      rollNo: schema.students.rollNo,
+      name: schema.students.name,
+      topic: schema.examQuestions.topic,
+      type: schema.examQuestions.type,
+      questionBody: schema.examQuestions.bodyMd,
+      maxMarks: schema.examQuestions.marks,
+      originalTranscript: schema.spokenAnswers.originalTranscript,
+      editedTranscript: schema.spokenAnswers.editedTranscript,
+      transcript: schema.spokenAnswers.transcript,
+      suggestedScore: schema.spokenAnswers.suggestedScore,
+      finalScore: schema.spokenAnswers.finalScore,
+      status: schema.spokenAnswers.status,
+      pointResults: schema.spokenAnswers.pointResults,
+      reviewedBy: schema.spokenAnswers.reviewedBy,
+      reviewedAt: schema.spokenAnswers.reviewedAt,
+      teacherNote: schema.spokenAnswers.teacherNote,
+      audioKey: schema.spokenAnswers.audioKey,
+      durationMs: schema.spokenAnswers.durationMs
+    })
+      .from(schema.spokenAnswers)
+      .innerJoin(schema.attempts, eq(schema.spokenAnswers.attemptId, schema.attempts.id))
+      .innerJoin(schema.students, eq(schema.attempts.studentId, schema.students.id))
+      .innerJoin(schema.examQuestions, eq(schema.spokenAnswers.questionId, schema.examQuestions.id))
+      .where(eq(schema.attempts.examId, id))
+      .orderBy(schema.students.rollNo);
+
+    if (speakingExportRows.length > 0) {
+      const spSheet = workbook.addWorksheet('Speaking Responses');
+      spSheet.columns = [
+        { header: 'Roll No', key: 'rollNo', width: 15 },
+        { header: 'Student Name', key: 'name', width: 22 },
+        { header: 'Topic', key: 'topic', width: 16 },
+        { header: 'Type', key: 'type', width: 15 },
+        { header: 'Question', key: 'question', width: 40 },
+        { header: 'Original STT', key: 'original', width: 40 },
+        { header: 'Edited Transcript', key: 'edited', width: 40 },
+        { header: 'Final Transcript', key: 'transcript', width: 40 },
+        { header: 'Duration (s)', key: 'durationSec', width: 12 },
+        { header: 'Suggested Score', key: 'suggested', width: 15 },
+        { header: 'Final Score', key: 'final', width: 12 },
+        { header: 'Max Marks', key: 'maxMarks', width: 11 },
+        { header: 'Status', key: 'status', width: 12 },
+        { header: 'Flags', key: 'flags', width: 28 },
+        { header: 'Reviewed By', key: 'reviewedBy', width: 16 },
+        { header: 'Reviewed At', key: 'reviewedAt', width: 20 },
+        { header: 'Teacher Note', key: 'note', width: 32 },
+        { header: 'Has Audio', key: 'hasAudio', width: 11 }
+      ];
+      spSheet.getRow(1).font = { bold: true };
+      for (const s of speakingExportRows) {
+        const flags = Array.isArray((s.pointResults as any)?.flags) ? (s.pointResults as any).flags.join('; ') : '';
+        spSheet.addRow({
+          rollNo: safeCell(s.rollNo),
+          name: safeCell(s.name),
+          topic: safeCell(s.topic),
+          type: s.type,
+          question: safeCell(s.questionBody),
+          original: safeCell(s.originalTranscript ?? ''),
+          edited: safeCell(s.editedTranscript ?? ''),
+          transcript: safeCell(s.transcript ?? ''),
+          durationSec: s.durationMs != null ? Number((s.durationMs / 1000).toFixed(1)) : '—',
+          suggested: s.suggestedScore != null ? Number(s.suggestedScore).toFixed(2) : '—',
+          final: s.finalScore != null ? Number(s.finalScore).toFixed(2) : '—',
+          maxMarks: Number(s.maxMarks || 1),
+          status: s.status,
+          flags: safeCell(flags),
+          reviewedBy: safeCell(s.reviewedBy ?? ''),
+          reviewedAt: s.reviewedAt ? new Date(s.reviewedAt).toLocaleString() : '—',
+          note: safeCell(s.teacherNote ?? ''),
+          hasAudio: s.audioKey ? 'YES' : 'NO'
+        });
+      }
+    }
+
+    // Sheet 7: Typing Responses (WPM, accuracy, backspaces, mistakes)
+    const typingExportRows = await db.select({
+      rollNo: schema.students.rollNo,
+      name: schema.students.name,
+      topic: schema.examQuestions.topic,
+      reference: schema.examQuestions.codeSnippet,
+      prompt: schema.examQuestions.bodyMd,
+      typedText: schema.typingAnswers.typedText,
+      wpm: schema.typingAnswers.wpm,
+      accuracyPct: schema.typingAnswers.accuracyPct,
+      backspaceCount: schema.typingAnswers.backspaceCount,
+      durationMs: schema.typingAnswers.durationMs,
+      mistakes: schema.typingAnswers.mistakes
+    })
+      .from(schema.typingAnswers)
+      .innerJoin(schema.attempts, eq(schema.typingAnswers.attemptId, schema.attempts.id))
+      .innerJoin(schema.students, eq(schema.attempts.studentId, schema.students.id))
+      .innerJoin(schema.examQuestions, eq(schema.typingAnswers.questionId, schema.examQuestions.id))
+      .where(eq(schema.attempts.examId, id))
+      .orderBy(schema.students.rollNo)
+      .catch(() => []);
+
+    if (typingExportRows.length > 0) {
+      const tySheet = workbook.addWorksheet('Typing Responses');
+      tySheet.columns = [
+        { header: 'Roll No', key: 'rollNo', width: 15 },
+        { header: 'Student Name', key: 'name', width: 22 },
+        { header: 'Topic', key: 'topic', width: 16 },
+        { header: 'Reference Passage', key: 'reference', width: 45 },
+        { header: 'Typed Text', key: 'typedText', width: 45 },
+        { header: 'WPM', key: 'wpm', width: 10 },
+        { header: 'Accuracy (%)', key: 'accuracy', width: 14 },
+        { header: 'Backspaces', key: 'backspaces', width: 12 },
+        { header: 'Duration (s)', key: 'durationSec', width: 12 },
+        { header: 'Mistake Count', key: 'mistakeCount', width: 14 }
+      ];
+      tySheet.getRow(1).font = { bold: true };
+      for (const t of typingExportRows) {
+        const mistakeList = Array.isArray(t.mistakes) ? t.mistakes : [];
+        tySheet.addRow({
+          rollNo: safeCell(t.rollNo),
+          name: safeCell(t.name),
+          topic: safeCell(t.topic),
+          reference: safeCell(t.reference || t.prompt),
+          typedText: safeCell(t.typedText),
+          wpm: Number(t.wpm || 0).toFixed(1),
+          accuracy: Number(t.accuracyPct || 0).toFixed(1),
+          backspaces: t.backspaceCount ?? 0,
+          durationSec: Number(((t.durationMs || 0) / 1000).toFixed(1)),
+          mistakeCount: mistakeList.length
+        });
+      }
+    }
+
     reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     reply.header('Content-Disposition', `attachment; filename="Elite_Results_${exam.title.replace(/\s+/g, '_')}.xlsx"`);
 
