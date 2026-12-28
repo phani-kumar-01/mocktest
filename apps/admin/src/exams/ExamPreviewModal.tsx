@@ -63,11 +63,58 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
   const [search, setSearch] = useState('');
   const [selectedTopic, setSelectedTopic] = useState<string>('ALL');
   const [showAnswers, setShowAnswers] = useState(true);
+  const [editingQ, setEditingQ] = useState<PreviewQuestion | null>(null);
+  const [editBody, setEditBody] = useState('');
+  const [editMarks, setEditMarks] = useState('');
+  const [editPrep, setEditPrep] = useState('');
+  const [editSpeak, setEditSpeak] = useState('');
+  const [editExplanation, setEditExplanation] = useState('');
+  const [isSavingQ, setIsSavingQ] = useState(false);
 
-  const { data, isLoading, error } = useQuery<ExamPreviewResponse>({
+  const { data, isLoading, error, refetch } = useQuery<ExamPreviewResponse>({
     queryKey: ['adminExamQuestionsPreview', exam.id],
     queryFn: () => api.get(`/admin/exams/${exam.id}/questions`)
   });
+
+  const handleOpenEditQ = (q: PreviewQuestion) => {
+    setEditingQ(q);
+    setEditBody(q.bodyMd || '');
+    setEditMarks(String(q.marks ?? 1));
+    setEditPrep(String(q.prepSeconds ?? 30));
+    setEditSpeak(String(q.speakSeconds ?? 120));
+    setEditExplanation(q.explanationMd || '');
+  };
+
+  const handleSaveQ = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingQ) return;
+    setIsSavingQ(true);
+    try {
+      await api.put(`/admin/exams/${exam.id}/questions/${editingQ.id}`, {
+        bodyMd: editBody.trim(),
+        marks: Number(editMarks || 1),
+        prepSeconds: Number(editPrep || 0),
+        speakSeconds: Number(editSpeak || 60),
+        explanationMd: editExplanation.trim() || null
+      });
+      setEditingQ(null);
+      await refetch();
+    } catch (err: any) {
+      alert(err?.message || 'Failed to update question');
+    } finally {
+      setIsSavingQ(false);
+    }
+  };
+
+  const handleDeleteQ = async (q: PreviewQuestion, displayNum: number) => {
+    if (!confirm(`Delete Q${displayNum} from "${exam.title}"?`)) return;
+    try {
+      await api.delete(`/admin/exams/${exam.id}/questions/${q.id}`);
+      await refetch();
+    } catch (err: any) {
+      alert(err?.message || 'Failed to delete question');
+    }
+  };
 
   const questions = data?.questions || [];
 
@@ -253,6 +300,20 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                       {Number(q.negative || 0) > 0 && (
                         <span className="text-red-600 font-medium">-{Number(q.negative)} neg</span>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditQ(q)}
+                        className="px-2 py-0.5 rounded border border-red-200 bg-white hover:bg-red-50 text-[11px] font-semibold text-[#2a2424]"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteQ(q, idx + 1)}
+                        className="px-2 py-0.5 rounded border border-red-200 bg-white hover:bg-red-50 text-[11px] font-semibold text-red-700"
+                      >
+                        Delete
+                      </button>
                     </div>
                   </div>
 
@@ -364,6 +425,82 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
           </button>
         </div>
       </div>
+
+      {/* Inline Edit Question Modal */}
+      {editingQ && (
+        <div
+          className="fixed inset-0 bg-neutral-900/60 z-[60] flex items-center justify-center p-4"
+          onClick={() => setEditingQ(null)}
+        >
+          <form
+            onSubmit={handleSaveQ}
+            onClick={e => e.stopPropagation()}
+            className="bg-white rounded-xl max-w-xl w-full p-6 space-y-4 border border-red-100 shadow-2xl"
+          >
+            <h4 className="text-base font-bold text-[#2a2424]">Edit Question</h4>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Question Prompt *</label>
+              <textarea
+                required
+                rows={3}
+                value={editBody}
+                onChange={e => setEditBody(e.target.value)}
+                className="w-full px-3 py-2 border border-red-200 rounded-lg text-xs"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1">Marks</label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0.5"
+                  value={editMarks}
+                  onChange={e => setEditMarks(e.target.value)}
+                  className="w-full px-3 py-2 border border-red-200 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Prep (s)</label>
+                <input
+                  type="number"
+                  min="0"
+                  value={editPrep}
+                  onChange={e => setEditPrep(e.target.value)}
+                  className="w-full px-3 py-2 border border-red-200 rounded-lg text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1">Speak (s)</label>
+                <input
+                  type="number"
+                  min="10"
+                  value={editSpeak}
+                  onChange={e => setEditSpeak(e.target.value)}
+                  className="w-full px-3 py-2 border border-red-200 rounded-lg text-xs"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Model Answer / Explanation</label>
+              <textarea
+                rows={4}
+                value={editExplanation}
+                onChange={e => setEditExplanation(e.target.value)}
+                className="w-full px-3 py-2 border border-red-200 rounded-lg text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-red-100">
+              <button type="button" onClick={() => setEditingQ(null)} className="btn-secondary btn-sm">
+                Cancel
+              </button>
+              <button type="submit" disabled={isSavingQ} className="btn-primary btn-sm">
+                {isSavingQ ? 'Saving...' : 'Save Question'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

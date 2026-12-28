@@ -14,6 +14,8 @@ export default function MonitorView() {
   const [restartMode, setRestartMode] = useState<'separate' | 'merge'>('separate');
   const [restartTitle, setRestartTitle] = useState('');
   const [isRestarting, setIsRestarting] = useState(false);
+  const [showExtendModal, setShowExtendModal] = useState(false);
+  const [extendMinutes, setExtendMinutes] = useState(10);
 
   // Fetch all exams for dropdown
   const { data: exams = [], refetch: refetchExams } = useQuery({
@@ -73,6 +75,30 @@ export default function MonitorView() {
       refetch();
     } catch (err: any) {
       alert(err.message || 'Force submit failed');
+    }
+  };
+
+  const handleExtendExam = async () => {
+    if (!selectedExamId) return;
+    try {
+      await api.post(`/admin/exams/${selectedExamId}/extend`, { minutes: extendMinutes });
+      setShowExtendModal(false);
+      refetch();
+      refetchExams();
+    } catch (err: any) {
+      alert(err.message || 'Failed to extend exam');
+    }
+  };
+
+  const handleStopExam = async () => {
+    if (!selectedExamId) return;
+    if (!confirm('End this live exam now? Active students will be auto-submitted.')) return;
+    try {
+      await api.post(`/admin/exams/${selectedExamId}/stop`);
+      refetch();
+      refetchExams();
+    } catch (err: any) {
+      alert(err.message || 'Failed to end exam');
     }
   };
 
@@ -137,6 +163,30 @@ export default function MonitorView() {
               </option>
             ))}
           </select>
+
+          <button
+            onClick={() => refetch()}
+            className="btn-secondary btn-md"
+          >
+            Refresh
+          </button>
+
+          {currentExam?.status === 'live' && (
+            <>
+              <button
+                onClick={() => setShowExtendModal(true)}
+                className="btn-secondary btn-md"
+              >
+                Extend Time
+              </button>
+              <button
+                onClick={handleStopExam}
+                className="btn-danger-solid btn-md"
+              >
+                End Exam
+              </button>
+            </>
+          )}
 
           <button
             onClick={() => {
@@ -484,6 +534,38 @@ export default function MonitorView() {
                 </div>
               </>
             ) : null}
+          </div>
+        </div>
+      )}
+
+      {/* Extend Time Modal */}
+      {showExtendModal && (
+        <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-sm w-full p-6 space-y-4 border border-red-100 shadow-xl">
+            <h3 className="text-lg font-bold text-black uppercase">Extend Active Exam Time</h3>
+            <p className="text-xs text-neutral-600">
+              Adds minutes immediately to all active students' deadlines.
+            </p>
+            <div className="flex space-x-2">
+              {[5, 10, 15, 30].map(m => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setExtendMinutes(m)}
+                  className={`flex-1 py-2 text-sm font-semibold rounded-lg border transition-colors ${
+                    extendMinutes === m
+                      ? 'bg-brand-600 text-white border-brand-600'
+                      : 'bg-white text-[#2a2424] border-red-200 hover:bg-red-50'
+                  }`}
+                >
+                  +{m}m
+                </button>
+              ))}
+            </div>
+            <div className="flex justify-end space-x-2 pt-2">
+              <button type="button" onClick={() => setShowExtendModal(false)} className="btn-secondary btn-sm">Cancel</button>
+              <button type="button" onClick={handleExtendExam} className="btn-primary btn-sm">Extend Time</button>
+            </div>
           </div>
         </div>
       )}

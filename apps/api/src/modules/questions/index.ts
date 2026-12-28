@@ -485,6 +485,66 @@ const questionsRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => 
       questions: rows
     });
   });
+
+  // 4. PUT /api/admin/exams/:examId/questions/:qid
+  fastify.put('/admin/exams/:examId/questions/:qid', async (request, reply) => {
+    const { examId, qid } = request.params as { examId: string; qid: string };
+    const body = (request.body || {}) as Record<string, any>;
+
+    const [existing] = await db
+      .select()
+      .from(schema.examQuestions)
+      .where(eq(schema.examQuestions.id, qid))
+      .limit(1);
+
+    if (!existing || existing.examId !== examId) {
+      throw new AppError(404, 'NOT_FOUND', 'Question not found in this exam');
+    }
+
+    const patch: Partial<typeof schema.examQuestions.$inferInsert> = {};
+    if (typeof body.topic === 'string' && body.topic.trim()) patch.topic = body.topic.trim();
+    if (body.subtopic !== undefined) patch.subtopic = body.subtopic ? String(body.subtopic).trim() : null;
+    if (typeof body.bodyMd === 'string' && body.bodyMd.trim()) patch.bodyMd = body.bodyMd.trim();
+    if (body.optionA !== undefined) patch.optionA = body.optionA ? String(body.optionA) : null;
+    if (body.optionB !== undefined) patch.optionB = body.optionB ? String(body.optionB) : null;
+    if (body.optionC !== undefined) patch.optionC = body.optionC ? String(body.optionC) : null;
+    if (body.optionD !== undefined) patch.optionD = body.optionD ? String(body.optionD) : null;
+    if (body.correct !== undefined) patch.correct = body.correct ? String(body.correct).toLowerCase() : null;
+    if (body.marks !== undefined && Number.isFinite(Number(body.marks))) patch.marks = String(Number(body.marks));
+    if (body.prepSeconds !== undefined && Number.isFinite(Number(body.prepSeconds))) patch.prepSeconds = Math.max(0, Math.round(Number(body.prepSeconds)));
+    if (body.speakSeconds !== undefined && Number.isFinite(Number(body.speakSeconds))) patch.speakSeconds = Math.max(10, Math.round(Number(body.speakSeconds)));
+    if (Array.isArray(body.keyPoints)) patch.keyPoints = body.keyPoints;
+    if (body.explanationMd !== undefined) patch.explanationMd = body.explanationMd ? String(body.explanationMd) : null;
+
+    if (Object.keys(patch).length === 0) {
+      throw new AppError(400, 'EMPTY_UPDATE', 'No fields provided to update');
+    }
+
+    const [updated] = await db
+      .update(schema.examQuestions)
+      .set(patch)
+      .where(eq(schema.examQuestions.id, qid))
+      .returning();
+
+    return reply.send(updated);
+  });
+
+  // 5. DELETE /api/admin/exams/:examId/questions/:qid
+  fastify.delete('/admin/exams/:examId/questions/:qid', async (request, reply) => {
+    const { examId, qid } = request.params as { examId: string; qid: string };
+    const [existing] = await db
+      .select({ id: schema.examQuestions.id, examId: schema.examQuestions.examId })
+      .from(schema.examQuestions)
+      .where(eq(schema.examQuestions.id, qid))
+      .limit(1);
+
+    if (!existing || existing.examId !== examId) {
+      throw new AppError(404, 'NOT_FOUND', 'Question not found in this exam');
+    }
+
+    await db.delete(schema.examQuestions).where(eq(schema.examQuestions.id, qid));
+    return reply.status(204).send();
+  });
 };
 
 export const autoPrefix = '/api';

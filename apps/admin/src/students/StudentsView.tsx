@@ -100,6 +100,28 @@ export default function StudentsView() {
     return true;
   });
 
+  const handleExportCsv = () => {
+    const header = ['roll_no', 'name', 'email', 'batch', 'active'];
+    const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = filteredStudents.map((s: any) => [
+      escape(s.rollNo),
+      escape(s.name),
+      escape(s.email || ''),
+      escape(s.batch || 'default'),
+      escape(s.active !== false ? 'true' : 'false')
+    ].join(','));
+    const csv = [header.join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `students_roster_${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+  };
+
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!importFile) return;
@@ -126,6 +148,13 @@ export default function StudentsView() {
         </div>
 
         <div className="flex items-center space-x-2.5">
+          <button
+            onClick={handleExportCsv}
+            disabled={filteredStudents.length === 0}
+            className="btn-secondary btn-md"
+          >
+            Export CSV
+          </button>
           <button
             onClick={() => { setImportResult(null); setImportFile(null); setShowImportModal(true); }}
             className="btn-secondary btn-md"
