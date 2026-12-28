@@ -1,34 +1,31 @@
 # Elite Mock Test
 
-A robust, full-stack normalised mock examination portal designed to run timed exams for **300 concurrent students** on a local college LAN server or cloud host with zero cost.
+A full-stack timed test platform designed for **300 concurrent students** on a local college LAN or cloud host. Built with **plain, everyday language** so students always know what to do next and teachers can run tests without any technical jargon.
 
 ---
 
 ## Key Features
 
-- **Student Portal**:
-  - Roll number authentication with single-active-session enforcement.
-  - Automatic transition from idle state to live exam via 5-second polling (no page reloads).
+- **Student App (`apps/student`)**:
+  - Roll number sign-in with single-active-session enforcement.
+  - Automatic transition from waiting screen to live test (checks every 10 seconds, no reload needed).
+  - Supports **Multiple Choice (MCQ)**, **Speaking**, **Choose & Explain**, and **Typing** questions.
+  - Quick microphone check before speaking tests (Google Chrome recommended).
   - Seeded per-student question and option shuffling (server-authoritative).
-  - Optimistic UI with offline `localStorage` retry queue for resilience against lab Wi-Fi drops.
-  - Clean split-screen layout: Markdown question text + code snippet on left, 4 option cards on right.
-  - Question palette (answered, unanswered, marked for review) and keyboard shortcuts (`←`/`→`, `1`–`4`).
-  - Strict security: Correct answers and topics are completely stripped from all student responses.
+  - Batched answer saving (every 15s) with offline persistence on the device (`localStorage` for MCQs, `IndexedDB` for speaking audio backups).
+  - Split-screen layout with mobile-friendly **Questions** drawer, passage/code formatting, keyboard shortcuts (`←`/`→`, `1`–`4`), and a visible tab-leave reminder banner.
+  - Correct answers and topics are always stripped from student responses.
 
-- **Admin Console**:
-  - Live Exam Monitor with real-time answer progress bars, tab-switch audit counters, and emergency controls.
-  - Live controls: Start now, Stop, and Extend Time (+5m, +10m) with instant deadline shifts.
-  - Question Bank with Excel upload, dry-run validation with row/field errors, and preview before confirmation.
-  - Student directory with bulk CSV/XLSX import and one-click password resets.
-  - Join policies: `FIXED_END` (synchronized end) vs. `FULL_DURATION` (rolling 60 minutes).
-
-- **Normalised Evaluation & Analytics**:
-  - Standard normalised **0–100% exam scoring** by default, with optional configurable assignment weightage.
-  - Pass/fail determination and configurable grade tiers (`Distinction`, `First Class`, `Merit`, `Pass`).
-  - Topic mastery analysis (Strong ≥ 70%, Average 50–69%, Weak < 50%) and student topic heatmaps.
-  - Class weak topics bar chart identifying curriculum areas needing revision.
-  - Excel results export with Results, Topic Matrix, and Class Weak Topics sheets.
-  - Automated email dispatch with personalized 2-page PDF scorecards and review questions.
+- **Teacher Portal (`apps/admin`)**:
+  - **Test Overview**: Live metrics, pass rate, average score, and auto-grading status (`Ready` / `Standby`).
+  - **Tests & Question Sheets**: Create tests from ready-made Excel templates, preview/edit/delete questions inline, launch, extend time, end, or start a fresh session (**Start a Fresh Session** vs **Add to This Test**).
+  - **Timing Rules**: **Same End Time** (`FIXED_END`) or **Full Time for Everyone** (`FULL_DURATION`), optional late-join cutoff, optional batch filter, and optional **Keep Students on the Test Screen** mode.
+  - **Live Watch**: Auto-updating student progress bars, live scores, screen-lock alerts, attempt inspection drawer, force submit, and reset controls.
+  - **Speaking Review**: Student-grouped review overlay with audio playback speed controls, transcript comparison, rubric key points, accepted alternatives, bulk approval of clean answers, **Auto-Review Answers**, CSV export, and audio cleanup.
+  - **Results & Insights**: Summary KPIs, topic mastery heatmap, score distribution and weak-topic charts, per-student PDF reports, Excel export, and configurable scoring.
+  - **Email Reports**: Test email check, send-all or send-selected report dispatch, retry failed emails, and live delivery tracking.
+  - **Students**: Searchable student list with batch/active filters, CSV/Excel upload, CSV download, inline edit, password reset, and deactivate actions.
+  - **Accessible UI**: Unified `ink` / `surface` / `line` / `brand` design system (see [`DESIGN.md`](DESIGN.md)), mobile navigation drawer, keyboard-accessible rows and modals, `FeedbackProvider` in-app confirm dialogs and toasts, reduced-motion support, and lazy-loaded routes.
 
 ---
 
@@ -37,114 +34,93 @@ A robust, full-stack normalised mock examination portal designed to run timed ex
 | Layer | Technology |
 |---|---|
 | **Language** | TypeScript (full-stack) |
-| **Monorepo** | pnpm workspaces |
+| **Monorepo** | pnpm workspaces (`apps/student`, `apps/admin`, `apps/api`, `packages/shared`) |
 | **Frontend** | React 18, Vite, Tailwind CSS, TanStack Query, Zustand, Recharts |
 | **Backend** | Node 20, Fastify, `@fastify/cookie`, `@fastify/autoload` |
 | **Database** | PostgreSQL 16 + Drizzle ORM |
 | **Excel & PDF** | `exceljs`, `pdfkit` |
+| **Speaking Scoring** | `@huggingface/transformers` (`Xenova/all-MiniLM-L6-v2`, `q8`) |
 | **DevOps & QA** | Docker Compose, Nginx, Vitest, Playwright, k6 |
 
 ---
 
 ## Quick Start (Docker Compose)
 
-### 1. Clone & Configure
 ```bash
 git clone <repo-url> elite-mock-test
 cd elite-mock-test
 cp .env.example .env
-```
-
-### 2. Start Services
-```bash
 docker compose up -d --build
 ```
-This launches:
-- `db`: PostgreSQL 16 tuned for 200 concurrent connections
-- `api`: 2 stateless Fastify replicas
-- `worker`: Background scheduler, auto-submit, and mail processor
-- `web`: Nginx serving the static React build and reverse proxying `/api`
 
-### 3. Seed Demo Data
+Services started:
+- `db`: PostgreSQL 16 tuned for concurrent connections
+- `api`: Stateless Fastify API replicas
+- `worker`: Background scheduler, auto-submit, speaking scorer, and mail processor
+- `web`: Nginx serving static builds and reverse-proxying `/api`
+
+### Seed Demo Data
 ```bash
 docker compose exec api pnpm seed
 ```
 Creates:
-- Admin account (fresh database only): `elite` / `elite@123` — override with `ADMIN_USERNAME` / `ADMIN_PASSWORD`. Existing admin credentials are never reset by the seed scripts.
-- 300 Students: `CS21001` .. `CS21300` (Default password = roll number)
-- 200 Questions across 10 Python topics with code snippets
-- Ready-to-run mock exam
+- Teacher/admin account (fresh database only): `elite` / `elite@123` (override with `ADMIN_USERNAME` / `ADMIN_PASSWORD`; existing credentials are never overwritten).
+- Demo students (`CS21001` .. `CS21300`, default password = roll number).
+- Demo questions and a ready-to-run mock test.
 
 Access URLs:
-- **Student Portal**: `http://localhost/`
-- **Admin Console**: `http://localhost/admin`
+- **Student App**: `http://localhost/`
+- **Teacher Portal**: `http://localhost/admin`
 
 ---
 
 ## Local Development (Without Docker)
 
-The project includes built-in standalone database support via embedded PostgreSQL 16:
-
 ```bash
-# 1. Install dependencies
 pnpm install
-
-# 2. Seed database
 pnpm seed
 
-# 3. Start development servers
 pnpm dev:api     # Fastify API (:3000)
 pnpm dev:student # Student Vite Dev Server (:5173)
-pnpm dev:admin   # Admin Vite Dev Server (:5174)
-pnpm dev:worker  # Standalone Worker process
+pnpm dev:admin   # Teacher Vite Dev Server (:5174)
+pnpm dev:worker  # Standalone background worker
 ```
 
 ---
 
-## Testing & Quality Assurance
-
-Run the comprehensive test suite:
+## Testing, Type Checking & Builds
 
 ```bash
-# Unit & integration tests
-pnpm test
-
-# Type checking across all workspaces
-pnpm typecheck
-
-# Production build test
-pnpm build
+pnpm test           # Unit & integration tests (Vitest)
+pnpm typecheck      # TypeScript checks across all workspaces
+pnpm build          # Build all workspaces
+pnpm build:student  # Build shared + student app
+pnpm build:admin    # Build shared + teacher app
 ```
 
 ---
 
-## Operational Documentation
+## Speaking & Multi-Type Tests
 
-Refer to [`docs/runbook.md`](docs/runbook.md) for the complete exam-day checklist, proctor procedures, and troubleshooting guidelines.
+Tests support `mcq`, `speak`, `choose_explain`, and `typing` questions:
+- **Voice capture:** Browser speech-to-text (`SpeechRecognition` / `webkitSpeechRecognition`) paired with `MediaRecorder` audio backup (stored in object storage).
+- **Auto-grading:** Post-exam semantic scoring via `@huggingface/transformers` (`Xenova/all-MiniLM-L6-v2`, `dtype: 'q8'`), loaded lazily when a teacher starts scoring after a test ends.
+- **Template columns:** Download ready-made `.xlsx` templates from `Tests -> New Test -> Download Template` (`GET /api/admin/questions/template.xlsx?type=mcq|speak|choose_explain|typing|mixed`). Optional columns include `type`, `explain_on`, `prep_seconds`, `speak_seconds`, and `key_points` (`point:marks | point:marks`).
+
+Optional environment tuning:
+- `SPEAKING_COVERED_THRESHOLD` (default `0.65`)
+- `SPEAKING_PARTIAL_THRESHOLD` (default `0.45`)
+- `SPEAKING_BORDERLINE_BAND` (default `0.05`)
+- `SPEAKING_WINDOW_SIZE` (default `40`) / `SPEAKING_WINDOW_STEP` (default `20`)
+
+Docker note: `deploy/Dockerfile.api` uses `node:20-slim` (Debian slim) because `@huggingface/transformers` requires native libraries (`onnxruntime-node`, `sharp`).
 
 ---
 
-## Speaking Exams Setup
+## Documentation
 
-Speaking exams support `mcq`, `speak`, and `choose_explain` questions with browser speech-to-text (`SpeechRecognition` / `webkitSpeechRecognition`, language `en-IN`), parallel `MediaRecorder` audio backup (uploaded to Neon Object Storage), post-exam semantic scoring via `@huggingface/transformers@4.3.2` (`Xenova/all-MiniLM-L6-v2`, `dtype: 'q8'`), and mandatory teacher review before publishing/emailing results.
-
-### Environment Variables (Optional Tuning)
-- `SPEAKING_COVERED_THRESHOLD` (default `0.65`) — similarity cut-off for full marks
-- `SPEAKING_PARTIAL_THRESHOLD` (default `0.45`) — similarity cut-off for half marks
-- `SPEAKING_BORDERLINE_BAND` (default `0.05`) — flags similarities near cut-offs for teacher attention
-- `SPEAKING_WINDOW_SIZE` (default `40`) / `SPEAKING_WINDOW_STEP` (default `20`) — overlapping transcript window size
-
-### Docker / Render Notes
-- `deploy/Dockerfile.api` uses `node:20-slim` (Debian slim) instead of Alpine because `@huggingface/transformers` depends on native libraries (`onnxruntime-node`, `sharp`).
-- The embedding model is loaded lazily only when an admin clicks **Start Scoring** after the exam ends (and pauses automatically if any exam goes live).
-- Pre-download the model during build if you want zero first-score cold start. On memory-constrained hosts (e.g. 512 MB free Render), run `pnpm dev:worker` against the same `DATABASE_URL` on a laptop if needed.
-
-### Authoring Speaking Questions (Excel)
-Download the updated template from `GET /api/admin/questions/template.xlsx`. New optional columns:
-- `type`: `mcq` (default), `speak`, or `choose_explain`
-- `explain_on`: original option key (`A`/`B`/`C`/`D`) that opens the speaking panel for `choose_explain`
-- `prep_seconds`: preparation timer (default `30`)
-- `speak_seconds`: speaking timer (default `120`)
-- `key_points`: `point:marks | point:marks` (required for `speak` and `choose_explain`)
-
-Legacy 13-column MCQ spreadsheets continue to import as `mcq`.
+- [`docs/SRS.md`](docs/SRS.md) — Full Software Requirements Specification (SRS), architecture & deployment diagrams, ERD, state machines, workflows, and live code reference.
+- [`DESIGN.md`](DESIGN.md) — Color tokens (`ink`, `surface`, `line`, `brand`), typography, buttons, dialogs, and accessibility rules.
+- [`docs/runbook.md`](docs/runbook.md) — Test-day checklist and teacher operations guide.
+- [`docs/api.md`](docs/api.md) — Backend HTTP API reference.
+- [`docs/agents.md`](docs/agents.md) — Workspace layout and module ownership.

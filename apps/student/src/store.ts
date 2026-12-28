@@ -409,8 +409,8 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       securityViolations: nextCount,
       warningMessage:
         nextCount <= MAX_WARNINGS
-          ? `Warning ${nextCount} of ${MAX_WARNINGS}: You switched tabs or left the exam window.`
-          : 'Maximum warnings exceeded. Your exam is being auto-submitted and flagged for cheating.'
+          ? `Reminder ${nextCount} of ${MAX_WARNINGS}: Please stay on the test page.`
+          : 'You left the test page too many times, so your test is being turned in now.'
     });
 
     api.post(`/student/attempts/${attemptId}/tab-event`).catch(() => {});
@@ -433,8 +433,8 @@ export const useStudentExamStore = create<StudentExamStore>((set, get) => ({
       securityViolations: nextCount,
       warningMessage:
         nextCount <= MAX_WARNINGS
-          ? `Warning ${nextCount} of ${MAX_WARNINGS}: ${details || eventType.replace(/_/g, ' ')}.`
-          : 'Maximum warnings exceeded. Your exam is being auto-submitted and flagged for cheating.'
+          ? `Reminder ${nextCount} of ${MAX_WARNINGS}: ${details || eventType.replace(/_/g, ' ')}.`
+          : 'You left the test page too many times, so your test is being turned in now.'
     });
 
     api.post(`/student/attempts/${attemptId}/security-event`, { eventType, details }).catch(() => {});

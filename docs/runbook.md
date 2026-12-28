@@ -1,85 +1,79 @@
-# Elite Mock Test — Exam-Day Runbook
+# Elite Mock Test — Test-Day Runbook
 
-Operational guide for college LAN exam administrators and proctors.
-
----
-
-## 1. Day Before the Exam
-
-- [ ] **Upload Question Bank**:
-  - Download template from `Admin -> Question Bank -> Download Template`.
-  - Fill questions, options, code snippets, and correct answers.
-  - Upload Excel file, verify zero errors in preview, and click **Confirm & Save**.
-  - Ensure at least 3 questions per topic for statistically sound topic analysis.
-- [ ] **Import Student Roster**:
-  - Go to `Admin -> Students -> Import CSV / XLSX`.
-  - Ensure student email addresses are filled accurately so reports can be emailed.
-  - Note: Default student password is their Roll Number.
-- [ ] **Create & Configure Exam**:
-  - Title, Subject, Duration (e.g. 60 min), Questions per student (e.g. 50).
-  - Select Join Policy:
-    - `FIXED_END`: Everyone ends at the same time (best for lab synchrony).
-    - `FULL_DURATION`: Late joiners get full 60 minutes from join time.
-  - Optional: Set Assignment Score if using weighted assignment + exam scoring (default is normalised 0–100%).
-- [ ] **Verify SMTP Email**:
-  - Go to `Admin -> Results` or trigger test email (`POST /api/admin/mail/test`).
-- [ ] **Run Rehearsal & Database Backup**:
-  - Have 3–5 lab PCs log in and take a short test.
-  - Run `./scripts/backup.sh` to produce a clean snapshot.
+Operational guide for teachers and coordinators running live tests.
 
 ---
 
-## 2. 1 Hour Before Exam
+## 1. Day Before the Test
 
-- [ ] Ensure Server PC has static IP (e.g. `192.168.1.10`), sleep mode disabled, wired LAN connection.
-- [ ] Verify Docker services: `docker compose ps` (all healthy: db, api, worker, web).
-- [ ] Open `http://<SERVER_IP>/admin` on Proctor/Admin PC.
-- [ ] Instruct students to sit at PCs and log in to `http://<SERVER_IP>`.
-- [ ] Students will see **"No Exam Live Right Now"** idle screen. Logging in early spreads authentication load.
-
----
-
-## 3. Exam Start
-
-- [ ] Admin clicks **"Start Now ▶"** on `Admin -> Exams`.
-- [ ] Within 5 seconds, all student screens automatically show the **"Enter Exam"** button (polling every 5s, no page refresh required).
-- [ ] Open `Admin -> Live Monitor`:
-  - Watch `Not Joined` count drop as students enter.
-  - Watch real-time answer progress bars.
-  - Monitor `Tab Switches` badge for anti-cheat audit.
-
----
-
-## 4. During the Exam
-
-- [ ] **Network Glitch on Student PC**:
-  - Student PC can refresh or reconnect at any time without losing answers.
-  - Local retry queue automatically flushes any unsent answers upon reconnection.
-  - Exam deadline is server-authoritative.
-- [ ] **Hardware Failure on Student PC**:
-  - Move student to a spare PC.
-  - Student logs in with their roll number (invalidates old session automatically).
-  - Student clicks "Resume Exam" — identical question order and saved answers restore.
-- [ ] **Extending Exam Time**:
-  - If a lab-wide issue occurred, click **"+ Extend Time"** on the Exam card (+5m, +10m).
-  - All active student timers will immediately extend synchronously.
-- [ ] **Resetting an Attempt**:
-  - Only for confirmed hardware or corrupt attempt issues. Click **"Reset"** in Live Monitor.
+- [ ] **Prepare Your Student List**:
+  - Open **Teacher Portal -> Students -> Upload List** (`.csv` or `.xlsx` with columns `roll_no, name, email, batch`).
+  - Double-check email addresses so scorecards deliver smoothly.
+  - Default student password is their roll number.
+- [ ] **Create the Test & Upload Questions**:
+  - Open **Tests -> New Test**.
+  - Choose the test type (**Multiple Choice**, **Speaking**, **Choose & Explain**, **Typing Test**, or **Mixed**) and download the ready-made sample sheet if needed.
+  - Upload your `.xlsx` question sheet and set:
+    - Duration (minutes) and Questions per Student (leave blank to show all).
+    - Timing Rule: **Same End Time** (everyone stops together) or **Full Time for Everyone**.
+    - Optional: Batch filter, late-join cutoff, and **Keep Students on the Test Screen**.
+  - Click **Preview Questions** to review prompts, answers, rubrics, and edit or delete individual questions.
+- [ ] **Send a Test Email**:
+  - Open **Email Reports -> Send a Test Email** and confirm it arrives in your inbox.
+- [ ] **Quick Rehearsal & Backup**:
+  - Have 2–3 devices sign in and run a quick check (include Google Chrome mic check if using speaking questions).
+  - Run `./scripts/backup.sh` for a clean snapshot.
 
 ---
 
-## 5. Exam End & Results Publishing
+## 2. Before Starting
 
-- [ ] When duration finishes or when Admin clicks **"Stop Exam ⏹"**:
-  - Any remaining in-progress attempts are auto-submitted immediately.
-  - Results and topic scores auto-compute in the background.
-- [ ] Go to `Admin -> Results & Analytics`:
-  - Verify Pass Rate, Average Score, and Score Distribution.
-  - Check Class Weak Topics to guide post-exam review sessions.
-  - Click **"Export Excel"** for departmental grading records.
-- [ ] **Publish & Send Emails**:
-  - Click **"✉ Publish & Send Mails"**.
-  - Background worker generates personalized 2-page PDF scorecards and dispatches them via SMTP.
-  - Monitor live progress in the **Email Queue Tracker** tab.
-  - If any emails fail due to SMTP throttling, click **"↺ Retry Failed Sends"**.
-- [ ] Run post-exam backup: `./scripts/backup.sh`.
+- [ ] Confirm services are healthy (`docker compose ps` if self-hosting with Docker).
+- [ ] Open `http://<SERVER_IP>/admin` on the teacher device.
+- [ ] Ask students to sign in early at `http://<SERVER_IP>`. They will see **"No Test Right Now — Waiting for your teacher to start..."**.
+
+---
+
+## 3. Starting the Test
+
+- [ ] Click **Launch Test** on **Tests**.
+- [ ] Within 10 seconds, every student screen updates automatically to show **I'm Ready — Start Test** (no refresh needed).
+- [ ] Students taking speaking tests complete the quick microphone check first.
+- [ ] Open **Live Watch** to track:
+  - Students joined vs. not yet joined.
+  - Answer progress bars and live scores.
+  - **Screen Lock** / **Left Window** counters.
+
+---
+
+## 4. During the Test
+
+- [ ] **Internet Drop on a Student Device**:
+  - Answers stay saved on the student's device and send automatically once back online.
+  - Students see a clear status indicator (`Saved`, `Saving...`, or `No internet (saved on device)`).
+- [ ] **Tab-Leave Reminders**:
+  - Students receive a visible reminder banner (`Reminder 1 of 3`, etc.) if they leave the test page.
+- [ ] **Device Switch**:
+  - Move the student to a spare computer and sign in with the same roll number (the old session signs out automatically).
+  - Click **Continue Test** to resume with the same questions and saved answers.
+- [ ] **Adding Extra Time**:
+  - Click **Extend Time** (`+5m`, `+10m`, `+15m`, `+30m`) from **Tests** or **Live Watch**. Active timers update immediately.
+- [ ] **Resetting a Student Attempt**:
+  - Only use **Reset** in **Live Watch** for confirmed device issues — it clears saved answers so the student can start over.
+
+---
+
+## 5. Ending the Test & Sharing Results
+
+- [ ] When time ends or when you click **End Test**, remaining students are submitted automatically.
+- [ ] **If the test has speaking questions**:
+  - Open **Speaking Review**, click **Start Scoring** (or use **Auto-Review Answers**).
+  - Click any student row to listen to recordings, adjust marks if needed, and click **Confirm** (or **Approve Clean** for unflagged responses).
+  - Optional: click **Delete Audio Files** after grading to free up storage (written answers and scores are kept).
+- [ ] Open **Results & Insights**:
+  - Check pass rate, average score, topic heatmap, and weakest topics.
+  - Click **Export Excel** for department records.
+- [ ] Open **Email Reports**:
+  - Click **Publish & Send All** (or select specific students).
+  - Watch live delivery status and click **Retry Failed** if any bounce temporarily.
+- [ ] Run a post-test backup: `./scripts/backup.sh`.

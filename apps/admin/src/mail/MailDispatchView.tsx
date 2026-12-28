@@ -2,8 +2,10 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api, apiUrl } from '../lib/api.js';
+import { useFeedback } from '../components/Feedback.js';
 
 export default function MailDispatchView() {
+  const { confirm } = useFeedback();
   const [searchParams, setSearchParams] = useSearchParams();
   const examIdParam = searchParams.get('examId') || '';
 
@@ -42,14 +44,16 @@ export default function MailDispatchView() {
     queryKey: ['adminMailStatus', selectedExamId],
     queryFn: () => api.get(`/admin/exams/${selectedExamId}/mail-status`),
     enabled: !!selectedExamId,
-    refetchInterval: 4000
+    refetchInterval: 4000,
+    refetchIntervalInBackground: false
   });
 
   // Live Service 2 (Scorer, Analytics & Mail Worker) status
   const { data: scorerHealth, refetch: refetchScorerHealth, isFetching: checkingScorer } = useQuery({
     queryKey: ['adminScorerHealth'],
     queryFn: () => api.get('/admin/scorer/health'),
-    refetchInterval: 10000
+    refetchInterval: 10000,
+    refetchIntervalInBackground: false
   });
 
   const students = mailStatus?.students || [];
@@ -97,15 +101,16 @@ export default function MailDispatchView() {
 
   // Actions
   const handlePublishAll = async () => {
-    if (!confirm('Publish results and enqueue emails to all students?')) return;
+    const ok = await confirm('Share results and send emails to all students?', { title: 'Send all reports', confirmLabel: 'Send All' });
+    if (!ok) return;
     setIsPublishing(true);
     setActionMessage(null);
     try {
       const res: any = await api.post(`/admin/exams/${selectedExamId}/publish`);
-      setActionMessage(`Enqueued ${res.enqueuedCount || 0} emails into the delivery queue.`);
+      setActionMessage(`Scheduled ${res.enqueuedCount || 0} email(s) to send.`);
       refetchMail();
     } catch (err: any) {
-      setActionMessage(`Error: ${err.message || 'Failed to publish results'}`);
+      setActionMessage(`Error: ${err.message || 'Could not send results'}`);
     } finally {
       setIsPublishing(false);
     }
@@ -119,11 +124,11 @@ export default function MailDispatchView() {
       const res: any = await api.post(`/admin/exams/${selectedExamId}/mail/send-selected`, {
         studentIds: selectedStudentIds
       });
-      setActionMessage(`Enqueued ${res.enqueuedCount || 0} selected student(s) for delivery.`);
+      setActionMessage(`Scheduled ${res.enqueuedCount || 0} selected student email(s) to send.`);
       setSelectedStudentIds([]);
       refetchMail();
     } catch (err: any) {
-      setActionMessage(`Error: ${err.message || 'Failed to enqueue selected students'}`);
+      setActionMessage(`Error: ${err.message || 'Could not schedule selected students'}`);
     } finally {
       setIsSendingSelected(false);
     }
@@ -134,7 +139,7 @@ export default function MailDispatchView() {
     setActionMessage(null);
     try {
       const res: any = await api.post(`/admin/exams/${selectedExamId}/mail/retry-failed`);
-      setActionMessage(`Re-enqueued ${res.retriedCount || 0} failed email(s).`);
+      setActionMessage(`Scheduled ${res.retriedCount || 0} failed email(s) to try again.`);
       refetchMail();
     } catch (err: any) {
       setActionMessage(`Error: ${err.message || 'Failed to retry'}`);
@@ -177,13 +182,13 @@ export default function MailDispatchView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Reports & Mail Dispatch</h1>
-          <p className="text-neutral-500 text-sm">Send official exam scorecards and PDF performance reports to students</p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Email Reports</h1>
+          <p className="text-neutral-500 text-sm">Send scorecards and PDF progress reports to students</p>
         </div>
 
         {/* Exam Picker */}
         <div className="flex items-center space-x-3">
-          <label className="text-xs font-medium text-neutral-600">Active Exam</label>
+          <label className="text-xs font-medium text-neutral-600">Select Test</label>
           <select
             value={selectedExamId}
             onChange={e => setSearchParams({ examId: e.target.value })}
@@ -198,7 +203,7 @@ export default function MailDispatchView() {
         </div>
       </div>
 
-      {/* Live Service 2 Worker Status (Single Shared Worker — No Duplicate Services) */}
+      {/* Auto-Grading Status */}
       <div className="p-4 bg-white rounded-xl border border-red-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center space-x-3">
           <span className={`w-2.5 h-2.5 rounded-full ${
@@ -207,21 +212,20 @@ export default function MailDispatchView() {
               : scorerHealth?.status === 'sleeping'
               ? 'bg-red-500'
               : 'bg-neutral-300'
-          }`} title={scorerHealth?.status === 'online' ? 'Service 2 connected' : 'Service 2 sleeping / offline'}></span>
+          }`} title={scorerHealth?.status === 'online' ? 'Auto-grading is ready' : 'Auto-grading is on standby'}></span>
           <div>
             <div className="text-xs font-bold uppercase tracking-wide text-[#2a2424]">
-              Mail: Service 1 (Instant) · Service 2: ML Marking &amp; Analytics Only
+              Emails &amp; Auto-Grading
             </div>
             <div className="text-xs text-neutral-500">
               {scorerHealth?.status === 'online' ? (
                 <>
-                  Service 2 Online · {scorerHealth.isDraining ? 'Scoring active' : 'Idle & ready'}
-                  {scorerHealth.memoryMb ? ` · RAM ${scorerHealth.memoryMb.rss} MB (heap ${scorerHealth.memoryMb.heapUsed} MB)` : ''}
+                  Auto-grading is ready · {scorerHealth.isDraining ? 'Checking speaking answers now' : 'Waiting for the next batch'}
                 </>
               ) : scorerHealth?.status === 'sleeping' ? (
-                'Service 2 Sleeping (only wakes for Speaking ML Marking & Analytics)'
+                'Auto-grading is on standby (wakes up automatically when you grade speaking answers)'
               ) : (
-                'Service 2 Not configured (running locally)'
+                'Auto-grading is currently turned off'
               )}
             </div>
           </div>
@@ -232,18 +236,18 @@ export default function MailDispatchView() {
           disabled={checkingScorer}
           className="btn-secondary btn-sm self-start sm:self-auto"
         >
-          {checkingScorer ? 'Checking...' : 'Check / Wake Service 2'}
+          {checkingScorer ? 'Checking...' : 'Check Status'}
         </button>
       </div>
 
       {/* Top Section: Quick Test Email Tool */}
-      <div className="p-4 bg-neutral-50 rounded border border-black space-y-3">
+      <div className="p-4 bg-neutral-50 rounded border border-red-100 space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-black uppercase tracking-wider text-black flex items-center">
-            <span className="w-2 h-2 rounded-full bg-black mr-2"></span>
-            SMTP / Email Connection Test
+          <h3 className="text-xs font-black uppercase tracking-wider text-ink flex items-center">
+            <span className="w-2 h-2 rounded-full bg-brand-600 mr-2"></span>
+            Send a Test Email
           </h3>
-          <span className="text-[11px] font-mono text-neutral-600">Provider: Brevo HTTPS API (Port 443)</span>
+          <span className="text-xs text-neutral-600">Make sure emails arrive before sending to students</span>
         </div>
 
         <form onSubmit={handleSendTestMail} className="flex flex-col sm:flex-row items-center gap-3">
@@ -253,7 +257,7 @@ export default function MailDispatchView() {
             onChange={e => setTestEmailTo(e.target.value)}
             placeholder="Enter test recipient email (e.g. phanikumar.koppisetti24@sasi.ac.in)..."
             required
-            className="flex-1 px-3 py-2 border border-black rounded text-sm bg-white font-mono text-black w-full"
+            className="flex-1 px-3 py-2 border border-red-100 rounded text-sm bg-white font-mono text-ink w-full"
           />
           <button
             type="submit"
@@ -268,8 +272,8 @@ export default function MailDispatchView() {
           <div
             className={`p-2.5 rounded text-xs font-medium border ${
               testResult.success
-                ? 'bg-neutral-100 text-black border-black'
-                : 'bg-neutral-200 text-black border-black'
+                ? 'bg-neutral-100 text-ink border-red-100'
+                : 'bg-neutral-200 text-ink border-red-100'
             }`}
           >
             {testResult.success ? '✓' : '✕'} {testResult.message}
@@ -285,38 +289,38 @@ export default function MailDispatchView() {
             : 'bg-brand-50 border-red-100 text-brand-700'
         }`}>
           <span>{actionMessage}</span>
-          <button onClick={() => setActionMessage(null)} className="btn-ghost btn-sm px-2">✕</button>
+          <button onClick={() => setActionMessage(null)} aria-label="Dismiss message" className="btn-ghost btn-sm px-2.5">✕</button>
         </div>
       )}
 
       {/* Live Stats Counters */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
-        <div className="p-3 rounded bg-white border border-black">
+        <div className="p-3 rounded bg-white border border-red-100">
           <span className="text-2xl font-black">{mailStatus?.total || 0}</span>
-          <p className="text-[11px] text-neutral-500 uppercase font-bold mt-1">Total Students</p>
+          <p className="text-xs text-neutral-500 uppercase font-bold mt-1">Total Students</p>
         </div>
-        <div className="p-3 rounded bg-neutral-100 border border-black">
-          <span className="text-2xl font-black text-black">
+        <div className="p-3 rounded bg-neutral-100 border border-red-100">
+          <span className="text-2xl font-black text-ink">
             {(mailStatus?.pending || 0) + (mailStatus?.sending || 0)}
           </span>
-          <p className="text-[11px] text-black uppercase font-bold mt-1">Pending / Sending</p>
+          <p className="text-xs text-ink uppercase font-bold mt-1">Pending / Sending</p>
         </div>
-        <div className="p-3 rounded bg-black text-white border border-black">
+        <div className="p-3 rounded bg-brand-600 text-white border border-red-100">
           <span className="text-2xl font-black text-white">{mailStatus?.sent || 0}</span>
-          <p className="text-[11px] text-neutral-300 uppercase font-bold mt-1">Delivered (Sent)</p>
+          <p className="text-xs text-neutral-300 uppercase font-bold mt-1">Delivered (Sent)</p>
         </div>
-        <div className="p-3 rounded bg-neutral-200 border border-black">
-          <span className="text-2xl font-black text-black">{mailStatus?.failed || 0}</span>
-          <p className="text-[11px] text-black uppercase font-bold mt-1">Failed</p>
+        <div className="p-3 rounded bg-neutral-200 border border-red-100">
+          <span className="text-2xl font-black text-ink">{mailStatus?.failed || 0}</span>
+          <p className="text-xs text-ink uppercase font-bold mt-1">Failed</p>
         </div>
-        <div className="p-3 rounded bg-white border border-black">
-          <span className="text-2xl font-black text-neutral-400">{mailStatus?.skipped || 0}</span>
-          <p className="text-[11px] text-neutral-500 uppercase font-bold mt-1">Skipped (No Email)</p>
+        <div className="p-3 rounded bg-white border border-red-100">
+          <span className="text-2xl font-black text-neutral-600">{mailStatus?.skipped || 0}</span>
+          <p className="text-xs text-neutral-500 uppercase font-bold mt-1">Skipped (No Email)</p>
         </div>
       </div>
 
       {/* Toolbar: Actions + Select Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 bg-neutral-50 rounded border border-black">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 p-4 bg-neutral-50 rounded border border-red-100">
         {/* Bulk Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -332,7 +336,7 @@ export default function MailDispatchView() {
             disabled={isSendingSelected || selectedStudentIds.length === 0}
             className="btn-soft btn-sm"
           >
-            {isSendingSelected ? 'Enqueueing...' : `Send Selected (${selectedStudentIds.length})`}
+            {isSendingSelected ? 'Scheduling...' : `Send Selected (${selectedStudentIds.length})`}
           </button>
 
           <button
@@ -359,13 +363,13 @@ export default function MailDispatchView() {
             value={searchTerm}
             onChange={e => setSearchTerm(e.target.value)}
             placeholder="Search Roll No or Name..."
-            className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-mono w-48"
+            className="px-3 py-1.5 border border-red-100 rounded text-xs bg-white text-ink font-mono w-48"
           />
 
           <select
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value)}
-            className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-bold"
+            className="px-3 py-1.5 border border-red-100 rounded text-xs bg-white text-ink font-bold"
           >
             <option value="all">All Statuses ({students.length})</option>
             <option value="sent">Delivered ({mailStatus?.sent || 0})</option>
@@ -377,32 +381,32 @@ export default function MailDispatchView() {
       </div>
 
       {/* Main Student Mail Table */}
-      <div className="bg-white rounded border border-black overflow-hidden">
+      <div className="bg-white rounded border border-red-100 overflow-hidden">
         <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
-          <table className="w-full text-left text-xs text-black border-collapse">
-            <thead className="bg-neutral-100 sticky top-0 z-10 border-b border-black uppercase font-bold">
+          <table className="w-full text-left text-xs text-ink border-collapse">
+            <thead className="bg-neutral-100 sticky top-0 z-10 border-b border-red-100 uppercase font-bold">
               <tr>
-                <th className="p-3 w-10 text-center border-r border-black">
+                <th className="p-3 w-10 text-center border-r border-red-100">
                   <input
                     type="checkbox"
                     checked={allFilteredSelected}
                     onChange={handleToggleSelectAll}
-                    className="w-4 h-4 cursor-pointer accent-black"
+                    className="w-4 h-4 cursor-pointer accent-brand-600"
                   />
                 </th>
-                <th className="p-3 border-r border-black">Roll No</th>
-                <th className="p-3 border-r border-black">Student Name</th>
-                <th className="p-3 border-r border-black">Email Address</th>
-                <th className="p-3 border-r border-black text-center">Status</th>
-                <th className="p-3 border-r border-black">Delivery Details / Error</th>
+                <th className="p-3 border-r border-red-100">Roll No</th>
+                <th className="p-3 border-r border-red-100">Student Name</th>
+                <th className="p-3 border-r border-red-100">Email Address</th>
+                <th className="p-3 border-r border-red-100 text-center">Status</th>
+                <th className="p-3 border-r border-red-100">Delivery Details / Error</th>
                 <th className="p-3 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y border-b border-black">
+            <tbody className="divide-y border-b border-red-100">
               {isLoading ? (
                 <tr>
                   <td colSpan={7} className="p-8 text-center text-neutral-500 font-bold">
-                    Loading student delivery queue...
+                    Loading email list...
                   </td>
                 </tr>
               ) : filteredStudents.length === 0 ? (
@@ -423,48 +427,48 @@ export default function MailDispatchView() {
                         isSelected ? 'bg-neutral-100' : ''
                       }`}
                     >
-                      <td className="p-3 text-center border-r border-black">
+                      <td className="p-3 text-center border-r border-red-100">
                         <input
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => handleToggleSelectStudent(s.studentId)}
-                          className="w-4 h-4 cursor-pointer accent-black"
+                          className="w-4 h-4 cursor-pointer accent-brand-600"
                         />
                       </td>
 
-                      <td className="p-3 font-mono font-bold border-r border-black">
+                      <td className="p-3 font-mono font-bold border-r border-red-100">
                         {s.rollNo}
                       </td>
 
-                      <td className="p-3 font-semibold border-r border-black">
+                      <td className="p-3 font-semibold border-r border-red-100">
                         {s.name}
                       </td>
 
-                      <td className="p-3 font-mono text-neutral-700 border-r border-black">
-                        {s.email || <span className="text-neutral-400 italic">No email</span>}
+                      <td className="p-3 font-mono text-neutral-700 border-r border-red-100">
+                        {s.email || <span className="text-neutral-600 italic">No email</span>}
                       </td>
 
-                      <td className="p-3 text-center border-r border-black">
+                      <td className="p-3 text-center border-r border-red-100">
                         <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border border-black ${
+                          className={`px-2 py-0.5 rounded text-xs font-black uppercase border border-red-100 ${
                             s.status === 'sent'
-                              ? 'bg-black text-white'
+                              ? 'bg-brand-600 text-white'
                               : s.status === 'failed'
-                              ? 'bg-neutral-200 text-black'
+                              ? 'bg-neutral-200 text-ink'
                               : s.status === 'sending' || s.status === 'pending'
-                              ? 'bg-neutral-100 text-black'
-                              : 'bg-white text-neutral-400'
+                              ? 'bg-neutral-100 text-ink'
+                              : 'bg-white text-neutral-600'
                           }`}
                         >
                           {s.status}
                         </span>
                       </td>
 
-                      <td className="p-3 text-neutral-600 truncate max-w-xs border-r border-black">
+                      <td className="p-3 text-neutral-600 truncate max-w-xs border-r border-red-100">
                         {s.lastError ? (
-                          <span className="text-black font-mono text-[11px]">{s.lastError}</span>
+                          <span className="text-ink font-mono text-xs">{s.lastError}</span>
                         ) : s.status === 'sent' ? (
-                          <span className="text-neutral-500 font-mono text-[11px]">Delivered with PDF report</span>
+                          <span className="text-neutral-500 font-mono text-xs">Delivered with PDF report</span>
                         ) : (
                           '—'
                         )}
@@ -500,11 +504,11 @@ export default function MailDispatchView() {
         </div>
 
         {/* Table Footer */}
-        <div className="p-3 bg-neutral-100 border-t border-black text-xs text-neutral-600 flex items-center justify-between font-medium">
+        <div className="p-3 bg-neutral-100 border-t border-red-100 text-xs text-neutral-600 flex items-center justify-between font-medium">
           <span>
             Showing {filteredStudents.length} of {students.length} students | Selected: {selectedStudentIds.length}
           </span>
-          <span className="font-mono text-[11px]">Auto-refreshes every 4 seconds</span>
+          <span className="font-mono text-xs">Updates automatically</span>
         </div>
       </div>
     </div>

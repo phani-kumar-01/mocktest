@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
+import { useFeedback } from '../components/Feedback.js';
 
 interface ExamKeyPoint {
   text: string;
@@ -60,6 +61,7 @@ const TYPE_BADGE: Record<string, string> = {
 };
 
 export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProps) {
+  const { notify, confirm } = useFeedback();
   const [search, setSearch] = useState('');
   const [selectedTopic, setSelectedTopic] = useState<string>('ALL');
   const [showAnswers, setShowAnswers] = useState(true);
@@ -70,6 +72,14 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
   const [editSpeak, setEditSpeak] = useState('');
   const [editExplanation, setEditExplanation] = useState('');
   const [isSavingQ, setIsSavingQ] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !editingQ) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingQ, onClose]);
 
   const { data, isLoading, error, refetch } = useQuery<ExamPreviewResponse>({
     queryKey: ['adminExamQuestionsPreview', exam.id],
@@ -100,19 +110,21 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
       setEditingQ(null);
       await refetch();
     } catch (err: any) {
-      alert(err?.message || 'Failed to update question');
+      notify(err?.message || 'Could not update question', 'error');
     } finally {
       setIsSavingQ(false);
     }
   };
 
   const handleDeleteQ = async (q: PreviewQuestion, displayNum: number) => {
-    if (!confirm(`Delete Q${displayNum} from "${exam.title}"?`)) return;
+    const ok = await confirm(`Delete Q${displayNum} from "${exam.title}"?`, { title: 'Delete question', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
     try {
       await api.delete(`/admin/exams/${exam.id}/questions/${q.id}`);
       await refetch();
+      notify(`Deleted Q${displayNum}.`, 'success');
     } catch (err: any) {
-      alert(err?.message || 'Failed to delete question');
+      notify(err?.message || 'Could not delete question', 'error');
     }
   };
 
@@ -168,12 +180,12 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-lg font-bold text-[#2a2424] truncate">{exam.title}</h3>
-              <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded-full bg-neutral-100 text-neutral-700 border border-neutral-200">
+              <span className="px-2 py-0.5 text-xs font-semibold uppercase rounded-full bg-neutral-100 text-neutral-700 border border-neutral-200">
                 {exam.status}
               </span>
             </div>
             <p className="text-xs text-neutral-500 mt-1">
-              {questions.length} questions • {Number(totalMarks.toFixed(2))} total marks • Duration: {exam.durationMinutes}m ({exam.joinPolicy})
+              {questions.length} questions • {Number(totalMarks.toFixed(2))} total marks • Time: {exam.durationMinutes}m ({exam.joinPolicy === 'FIXED_END' ? 'Same End Time' : 'Full Time'})
               {Object.entries(typeCounts).map(([t, c]) => (
                 <span key={t} className="ml-2 font-semibold text-[#2a2424]">
                   • {c} {TYPE_LABEL[t] || t.toUpperCase()}
@@ -220,7 +232,7 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
               <button
                 type="button"
                 onClick={() => setSelectedTopic('ALL')}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
                   selectedTopic === 'ALL'
                     ? 'bg-brand-600 text-white border-brand-600'
                     : 'bg-white text-neutral-700 border-red-200 hover:bg-red-50'
@@ -233,7 +245,7 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                   key={t.topic}
                   type="button"
                   onClick={() => setSelectedTopic(t.topic)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors ${
+                  className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition-colors ${
                     selectedTopic === t.topic
                       ? 'bg-brand-600 text-white border-brand-600'
                       : 'bg-white text-neutral-700 border-red-200 hover:bg-red-50'
@@ -249,14 +261,14 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
         {/* Questions List */}
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 bg-neutral-50/60">
           {isLoading ? (
-            <div className="p-10 text-center text-sm text-neutral-500">Loading exam questions...</div>
+            <div className="p-10 text-center text-sm text-neutral-500">Loading test questions...</div>
           ) : error ? (
             <div className="p-6 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
               Failed to load questions: {(error as Error).message}
             </div>
           ) : filteredQuestions.length === 0 ? (
             <div className="p-10 text-center text-sm text-neutral-500">
-              {questions.length === 0 ? 'No questions uploaded to this exam yet.' : 'No questions match your search filter.'}
+              {questions.length === 0 ? 'No questions added to this test yet.' : 'No questions match your search.'}
             </div>
           ) : (
             filteredQuestions.map((q, idx) => {
@@ -275,11 +287,11 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                       <span className="px-2 py-0.5 rounded-md bg-neutral-900 text-white text-xs font-bold">
                         Q{idx + 1}
                       </span>
-                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold uppercase ${TYPE_BADGE[q.type] || 'bg-neutral-100 text-neutral-700 border-neutral-200'}`}>
+                      <span className={`px-2 py-0.5 rounded-full border text-xs font-bold uppercase ${TYPE_BADGE[q.type] || 'bg-neutral-100 text-neutral-700 border-neutral-200'}`}>
                         {TYPE_LABEL[q.type] || q.type}
                       </span>
                       {q.concept === 'IMPORTANT' && (
-                        <span className="px-2 py-0.5 rounded-full border bg-red-50 text-red-700 border-red-200 text-[10px] font-bold uppercase">
+                        <span className="px-2 py-0.5 rounded-full border bg-red-50 text-red-700 border-red-200 text-xs font-bold uppercase">
                           ★ Important
                         </span>
                       )}
@@ -303,14 +315,14 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                       <button
                         type="button"
                         onClick={() => handleOpenEditQ(q)}
-                        className="px-2 py-0.5 rounded border border-red-200 bg-white hover:bg-red-50 text-[11px] font-semibold text-[#2a2424]"
+                        className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-[#2a2424]"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteQ(q, idx + 1)}
-                        className="px-2 py-0.5 rounded border border-red-200 bg-white hover:bg-red-50 text-[11px] font-semibold text-red-700"
+                        className="px-2.5 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-xs font-semibold text-red-700"
                       >
                         Delete
                       </button>
@@ -353,7 +365,7 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                               {val}
                             </span>
                             {isCorrect && (
-                              <span className="text-[10px] font-bold uppercase text-emerald-700 shrink-0">
+                              <span className="text-xs font-bold uppercase text-emerald-700 shrink-0">
                                 ✓ Answer
                               </span>
                             )}
@@ -366,8 +378,8 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                   {/* Speaking Key Points & Multi-Approach Alternatives */}
                   {showAnswers && kps.length > 0 && (
                     <div className="p-3.5 rounded-xl bg-purple-50/50 border border-purple-100 space-y-2">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-purple-800">
-                        Speaking Rubric Key Points ({kps.length})
+                      <p className="text-xs font-bold uppercase tracking-wide text-purple-800">
+                        Speaking Grading Points ({kps.length})
                       </p>
                       <ul className="space-y-2">
                         {kps.map((kp, ki) => (
@@ -376,17 +388,17 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                               <span className="font-medium leading-relaxed">
                                 {ki + 1}. {kp.text}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold shrink-0">
+                              <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-xs font-bold shrink-0">
                                 {Number(kp.marks)}m
                               </span>
                             </div>
                             {Array.isArray(kp.alternatives) && kp.alternatives.length > 0 && (
                               <div className="mt-1.5 pl-3 border-l-2 border-purple-200 space-y-1">
-                                <span className="block text-[10px] font-semibold uppercase text-purple-700">
+                                <span className="block text-xs font-semibold uppercase text-purple-700">
                                   Accepted Alternatives:
                                 </span>
                                 {kp.alternatives.map((alt, ai) => (
-                                  <p key={ai} className="text-[11px] text-neutral-600 leading-snug">
+                                  <p key={ai} className="text-xs text-neutral-600 leading-snug">
                                     • {alt}
                                   </p>
                                 ))}
@@ -401,7 +413,7 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
                   {/* Model Answer / Explanation */}
                   {showAnswers && q.explanationMd && (
                     <div className="p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-200/70">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 mb-1">
+                      <p className="text-xs font-bold uppercase tracking-wide text-emerald-800 mb-1">
                         {q.type === 'speak' ? 'Model Answer & Notes' : 'Explanation'}
                       </p>
                       <p className="text-xs text-neutral-700 whitespace-pre-wrap leading-relaxed">
@@ -418,7 +430,7 @@ export default function ExamPreviewModal({ exam, onClose }: ExamPreviewModalProp
         {/* Footer */}
         <div className="px-6 py-3 border-t border-red-100 bg-white shrink-0 flex items-center justify-between">
           <p className="text-xs text-neutral-500">
-            {data?.sourceFilename ? `Source: ${data.sourceFilename}` : 'Per-exam question pool'}
+            {data?.sourceFilename ? `Uploaded from: ${data.sourceFilename}` : 'Questions for this test'}
           </p>
           <button type="button" onClick={onClose} className="btn-secondary btn-sm">
             Close Preview

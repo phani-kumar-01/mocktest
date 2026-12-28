@@ -4,8 +4,10 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import ExamPreviewModal from './ExamPreviewModal.js';
 import EditExamModal from './EditExamModal.js';
+import { useFeedback } from '../components/Feedback.js';
 
 export default function ExamsView() {
+  const { notify, confirm } = useFeedback();
   const navigate = useNavigate();
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showExtendModal, setShowExtendModal] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export default function ExamsView() {
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
     } catch (err: any) {
-      alert('Failed to download template: ' + (err.message || ''));
+      notify('Could not download sample sheet: ' + (err.message || ''), 'error');
     }
   };
 
@@ -73,10 +75,10 @@ export default function ExamsView() {
       const fd = new FormData();
       fd.append('file', file);
       const res = await api.post(`/admin/exams/${examId}/questions/import`, fd);
-      alert(`Imported ${res.importedCount} MCQ questions from ${res.filename}.`);
+      notify(`Added ${res.importedCount} questions from ${res.filename}.`, 'success');
       refetchExams();
     } catch (err: any) {
-      alert(err.message || 'Failed to import Excel questions');
+      notify(err.message || 'Could not upload the question sheet.', 'error');
     } finally {
       setUploadingExamId(null);
     }
@@ -95,7 +97,7 @@ export default function ExamsView() {
       const parsedPerStudent = questionsPerStudent.trim() ? Number(questionsPerStudent) : 0;
 
       // 1. Create the draft exam
-      setExcelStatus('Creating exam...');
+      setExcelStatus('Creating test...');
       const created = await api.post('/admin/exams', {
         title: title.trim(),
         subject: subject.trim() || null,
@@ -115,7 +117,7 @@ export default function ExamsView() {
 
       // 2. Upload Excel MCQ questions directly to this exam
       try {
-        setExcelStatus('Uploading and validating MCQ spreadsheet...');
+        setExcelStatus('Uploading and checking question sheet...');
         const fd = new FormData();
         fd.append('file', excelFile);
         await api.post(`/admin/exams/${created.id}/questions/import`, fd);
@@ -141,35 +143,41 @@ export default function ExamsView() {
 
   const handleStartExam = async (id: string, questionCount: number) => {
     if (!questionCount || questionCount === 0) {
-      alert('Upload an MCQ Excel sheet before starting this exam.');
+      notify('Upload a question sheet before starting this test.', 'error');
       return;
     }
-    if (!confirm('Start this exam now? Students will immediately see the Enter button.')) return;
+    const ok = await confirm('Start this test now? Students will see the Start button right away.', { title: 'Start test', confirmLabel: 'Launch Test' });
+    if (!ok) return;
     try {
       await api.post(`/admin/exams/${id}/start`);
       refetchExams();
+      notify('Test is now open for students.', 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to start exam');
+      notify(err.message || 'Could not start test', 'error');
     }
   };
 
   const handleDeleteExam = async (id: string, examTitle: string) => {
-    if (!confirm(`Delete draft exam "${examTitle}" and all its uploaded MCQ questions?`)) return;
+    const ok = await confirm(`Delete draft test "${examTitle}" and all its uploaded questions?`, { title: 'Delete test', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
     try {
       await api.delete(`/admin/exams/${id}`);
       refetchExams();
+      notify(`Deleted "${examTitle}".`, 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to delete exam');
+      notify(err.message || 'Could not delete test', 'error');
     }
   };
 
   const handleStopExam = async (id: string) => {
-    if (!confirm('Stop this exam? All in-progress student attempts will be auto-submitted immediately.')) return;
+    const ok = await confirm('Stop this test? Any student still taking it will have their answers turned in automatically.', { title: 'End test', confirmLabel: 'End Test', danger: true });
+    if (!ok) return;
     try {
       await api.post(`/admin/exams/${id}/stop`);
       refetchExams();
+      notify('Test ended.', 'info');
     } catch (err: any) {
-      alert(err.message || 'Failed to stop exam');
+      notify(err.message || 'Could not stop test', 'error');
     }
   };
 
@@ -178,8 +186,9 @@ export default function ExamsView() {
       await api.post(`/admin/exams/${id}/extend`, { minutes: extendMinutes });
       setShowExtendModal(null);
       refetchExams();
+      notify(`Added ${extendMinutes} minutes.`, 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to extend exam');
+      notify(err.message || 'Could not extend time', 'error');
     }
   };
 
@@ -193,8 +202,9 @@ export default function ExamsView() {
       });
       setRestartModalExam(null);
       refetchExams();
+      notify('Started a new test run.', 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to restart exam');
+      notify(err.message || 'Could not restart test', 'error');
     } finally {
       setIsRestarting(false);
     }
@@ -205,8 +215,8 @@ export default function ExamsView() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Exams & Question Sheets</h1>
-          <p className="text-neutral-500 text-sm">Each exam owns its own uploaded MCQ Excel sheet and isolated analytics</p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Tests & Question Sheets</h1>
+          <p className="text-neutral-500 text-sm">Each test has its own question sheet and its own results</p>
         </div>
 
         <button
@@ -217,7 +227,7 @@ export default function ExamsView() {
           }}
           className="btn-primary btn-md"
         >
-          New Exam
+          New Test
         </button>
       </div>
 
@@ -257,7 +267,7 @@ export default function ExamsView() {
           <div className="bg-white p-8 text-center text-neutral-500 rounded-xl border border-red-100">Loading exams...</div>
         ) : exams.length === 0 ? (
           <div className="bg-white p-8 text-center text-neutral-500 rounded-xl border border-red-100">
-            No exams created yet. Click "New Exam" and upload an MCQ Excel sheet to begin.
+            No tests yet. Click &quot;New Test&quot; and upload a question sheet to get started.
           </div>
         ) : (
           exams
@@ -287,17 +297,17 @@ export default function ExamsView() {
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-lg font-bold text-[#2a2424]">{exam.title}</h3>
                       {exam.instanceNumber && exam.instanceNumber > 1 && (
-                        <span className="text-[11px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-200">
+                        <span className="text-xs font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-200">
                           Run {exam.instanceNumber}
                         </span>
                       )}
-                      <span className={`text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${badgeClass}`}>
+                      <span className={`text-xs font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${badgeClass}`}>
                         {isLive ? '● Live' : exam.status}
                       </span>
                     </div>
                     <p className="text-xs text-neutral-500">
                       {exam.subject ? <><span className="font-semibold text-[#2a2424]">{exam.subject}</span> • </> : null}
-                      Duration: {exam.durationMinutes}m {exam.extraMinutes > 0 ? `(+${exam.extraMinutes}m extra)` : ''} • Policy: <span className="font-medium text-[#2a2424]">{exam.joinPolicy}</span> • Questions: <span className="font-medium text-[#2a2424]">{qCount}</span>
+                      Duration: {exam.durationMinutes}m {exam.extraMinutes > 0 ? `(+${exam.extraMinutes}m extra)` : ''} • Timing: <span className="font-medium text-[#2a2424]">{exam.joinPolicy === 'FIXED_END' ? 'Same End Time' : 'Full Time'}</span> • Questions: <span className="font-medium text-[#2a2424]">{qCount}</span>
                       {exam.sourceFilename ? ` (${exam.sourceFilename})` : ''}
                     </p>
                   </div>
@@ -324,7 +334,7 @@ export default function ExamsView() {
                           onClick={() => handleStartExam(exam.id, qCount)}
                           className="btn-primary btn-sm"
                         >
-                          Launch Exam
+                          Launch Test
                         </button>
                         <button
                           onClick={() => handleDeleteExam(exam.id, exam.title)}
@@ -347,7 +357,7 @@ export default function ExamsView() {
                           onClick={() => handleStopExam(exam.id)}
                           className="btn-danger-solid btn-sm"
                         >
-                          End Exam
+                          End Test
                         </button>
                       </>
                     )}
@@ -383,7 +393,7 @@ export default function ExamsView() {
                       onClick={() => navigate(`/admin/monitor?examId=${exam.id}`)}
                       className="btn-secondary btn-sm"
                     >
-                      Proctor
+                      Live Watch
                     </button>
 
                     <button
@@ -405,7 +415,7 @@ export default function ExamsView() {
                         onClick={() => navigate(`/admin/mail?examId=${exam.id}`)}
                         className="btn-secondary btn-sm"
                       >
-                        Mail
+                        Email Reports
                       </button>
                     )}
                   </div>
@@ -413,10 +423,10 @@ export default function ExamsView() {
 
                 {/* Details Footer */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs text-neutral-600">
-                  <div>Scoring: <span className="font-semibold text-black">{Number(exam.assignmentMax) > 0 ? `${exam.assignmentMarks}/${exam.assignmentMax} Assign + ${exam.examMax} Exam` : `0–${exam.examMax || 100}% Normalised`}</span></div>
-                  <div>Batch Filter: <span className="font-semibold text-black">{exam.batchFilter || 'All Students'}</span></div>
-                  <div>Pass Threshold: <span className="font-semibold text-black">{exam.passTotal} Marks</span></div>
-                  <div>Per Student: <span className="font-semibold text-black">{exam.questionsPerStudent > 0 ? `${exam.questionsPerStudent} / ${qCount}` : `All (${qCount})`}</span></div>
+                  <div>Scoring: <span className="font-semibold text-ink">{Number(exam.assignmentMax) > 0 ? `${exam.assignmentMarks}/${exam.assignmentMax} Assign + ${exam.examMax} Test` : `Out of ${exam.examMax || 100}`}</span></div>
+                  <div>Batch Filter: <span className="font-semibold text-ink">{exam.batchFilter || 'All Students'}</span></div>
+                  <div>Pass Threshold: <span className="font-semibold text-ink">{exam.passTotal} Marks</span></div>
+                  <div>Per Student: <span className="font-semibold text-ink">{exam.questionsPerStudent > 0 ? `${exam.questionsPerStudent} / ${qCount}` : `All (${qCount})`}</span></div>
                 </div>
               </div>
             );
@@ -445,7 +455,7 @@ export default function ExamsView() {
       {showExtendModal && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-sm w-full p-6 space-y-4 border border-red-100 shadow-xl">
-            <h3 className="text-lg font-bold text-black uppercase">Extend Active Exam Time</h3>
+            <h3 className="text-lg font-bold text-ink uppercase">Extend Active Exam Time</h3>
             <p className="text-xs text-neutral-600">
               Minutes will be added to the duration and all active in-progress students' deadlines will immediately be extended.
             </p>
@@ -475,8 +485,8 @@ export default function ExamsView() {
       {restartModalExam && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-lg w-full p-6 space-y-5 border border-red-100 shadow-xl">
-            <div className="border-b border-black pb-3">
-              <h3 className="text-lg font-bold text-black uppercase">Restart Exam: {restartModalExam.title}</h3>
+            <div className="border-b border-red-100 pb-3">
+              <h3 className="text-lg font-bold text-ink uppercase">Restart Exam: {restartModalExam.title}</h3>
               <p className="text-xs text-neutral-600 mt-1">
                 Choose how new exam attempts and results should be handled.
               </p>
@@ -486,7 +496,7 @@ export default function ExamsView() {
               <label
                 onClick={() => setRestartMode('separate')}
                 className={`block p-4 rounded border-2 cursor-pointer transition-all ${
-                  restartMode === 'separate' ? 'border-black bg-neutral-100' : 'border-neutral-300 hover:border-black'
+                  restartMode === 'separate' ? 'border-red-100 bg-neutral-100' : 'border-neutral-300 hover:border-red-100'
                 }`}
               >
                 <div className="flex items-start space-x-3">
@@ -498,9 +508,9 @@ export default function ExamsView() {
                     className="mt-1"
                   />
                   <div>
-                    <p className="font-bold text-sm text-black uppercase">Option 1: Create Separate Instance (New Run)</p>
+                    <p className="font-bold text-sm text-ink uppercase">Option 1: Start a Fresh Session</p>
                     <p className="text-xs text-neutral-600 mt-1">
-                      <strong>Clean isolation:</strong> Creates an independent instance (Run {(restartModalExam.instanceNumber || 1) + 1}) with a fresh copy of this exam's MCQ sheet.
+                      <strong>Keeps results separate:</strong> Creates a new session (Run {(restartModalExam.instanceNumber || 1) + 1}) with the same questions. Past results stay untouched.
                     </p>
                   </div>
                 </div>
@@ -509,7 +519,7 @@ export default function ExamsView() {
               <label
                 onClick={() => setRestartMode('merge')}
                 className={`block p-4 rounded border-2 cursor-pointer transition-all ${
-                  restartMode === 'merge' ? 'border-black bg-neutral-100' : 'border-neutral-300 hover:border-black'
+                  restartMode === 'merge' ? 'border-red-100 bg-neutral-100' : 'border-neutral-300 hover:border-red-100'
                 }`}
               >
                 <div className="flex items-start space-x-3">
@@ -521,9 +531,9 @@ export default function ExamsView() {
                     className="mt-1"
                   />
                   <div>
-                    <p className="font-bold text-sm text-black uppercase">Option 2: Merge with Existing Instance</p>
+                    <p className="font-bold text-sm text-ink uppercase">Option 2: Add to This Test</p>
                     <p className="text-xs text-neutral-600 mt-1">
-                      <strong>Shared instance:</strong> Reopens this exam so new students can take it alongside existing submissions.
+                      <strong>Same result list:</strong> Reopens this test so more students can take it and appear in the same results.
                     </p>
                   </div>
                 </div>
@@ -532,7 +542,7 @@ export default function ExamsView() {
 
             {restartMode === 'separate' && (
               <div>
-                <label className="block text-xs font-bold uppercase text-black mb-1">
+                <label className="block text-xs font-bold uppercase text-ink mb-1">
                   New Instance Title (Optional):
                 </label>
                 <input
@@ -540,7 +550,7 @@ export default function ExamsView() {
                   value={restartTitle}
                   onChange={e => setRestartTitle(e.target.value)}
                   placeholder={`${restartModalExam.title.replace(/\s*\(Run\s+\d+\)$/i, '')} (Run ${(restartModalExam.instanceNumber || 1) + 1})`}
-                  className="w-full px-3 py-2 border border-black rounded text-sm text-black"
+                  className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink"
                 />
               </div>
             )}
@@ -573,13 +583,14 @@ export default function ExamsView() {
             {/* Sticky Header */}
             <div className="flex items-center justify-between px-6 py-4 border-b border-red-100 shrink-0 bg-white">
               <div>
-                <h3 className="text-lg font-bold text-[#2a2424]">Create New Exam</h3>
-                <p className="text-xs text-neutral-500">Upload an MCQ sheet and configure exam settings</p>
+                <h3 className="text-lg font-bold text-[#2a2424]">Create New Test</h3>
+                <p className="text-xs text-neutral-500">Upload a question sheet and choose your test settings</p>
               </div>
               <button
                 type="button"
+                aria-label="Close modal"
                 onClick={() => setShowCreateModal(false)}
-                className="btn-ghost btn-sm text-lg px-2"
+                className="btn-ghost btn-sm text-lg px-2.5"
               >
                 ✕
               </button>
@@ -612,7 +623,7 @@ export default function ExamsView() {
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Subject / Label <span className="text-neutral-400 font-normal">(Optional)</span></label>
+                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Subject / Label <span className="text-neutral-600 font-normal">(Optional)</span></label>
                   <input
                     value={subject}
                     onChange={e => setSubject(e.target.value)}
@@ -625,11 +636,11 @@ export default function ExamsView() {
                 <div className="sm:col-span-2 p-4 border border-red-100 rounded-xl bg-[#fcfafa] space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                      <label className="block text-xs font-semibold text-[#2a2424]">Exam Type &amp; Ready-Made Template *</label>
+                      <label className="block text-xs font-semibold text-[#2a2424]">Test Type &amp; Sample Sheet *</label>
                       <p className="text-xs text-neutral-500 mt-0.5">
                         {examType === 'mcq' || examType === 'typing'
-                          ? 'Instant server grading — results & emails can go out immediately after the exam ends.'
-                          : 'Uses Service 2 (MiniLM) scoring + teacher review before publishing & emailing results.'}
+                          ? 'Graded right away — results and emails can be sent as soon as the test ends.'
+                          : 'Draft scores are suggested automatically, then you review and approve before emailing results.'}
                       </p>
                     </div>
 
@@ -644,11 +655,11 @@ export default function ExamsView() {
 
                   <div className="flex flex-wrap gap-2">
                     {([
-                      { id: 'mcq', label: 'MCQ Only (Instant)' },
-                      { id: 'speak', label: 'Speaking (Review)' },
-                      { id: 'choose_explain', label: 'Choose & Explain (Review)' },
-                      { id: 'typing', label: 'Typing Test (Instant)' },
-                      { id: 'mixed', label: 'Mixed (Review)' }
+                      { id: 'mcq', label: 'Multiple Choice (Instant Grade)' },
+                      { id: 'speak', label: 'Speaking (Teacher Review)' },
+                      { id: 'choose_explain', label: 'Choose & Explain (Teacher Review)' },
+                      { id: 'typing', label: 'Typing Test (Instant Grade)' },
+                      { id: 'mixed', label: 'Mixed (Teacher Review)' }
                     ] as const).map(opt => (
                       <button
                         key={opt.id}
@@ -672,7 +683,7 @@ export default function ExamsView() {
                       onChange={handleFileChange}
                       className="w-full text-xs text-neutral-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand-600 file:text-white hover:file:bg-brand-700 file:transition-colors file:cursor-pointer cursor-pointer"
                     />
-                    <p className="text-[11px] text-neutral-400 mt-2">
+                    <p className="text-xs text-neutral-600 mt-2">
                       Optional: leave blank to create an empty draft and upload questions later. Columns: topic, subtopic, question, code, code_lang, option_a..d, correct (A/B/C/D), marks, negative, explanation.
                     </p>
                   </div>
@@ -691,7 +702,7 @@ export default function ExamsView() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Questions per Student <span className="text-neutral-400 font-normal">(Blank = All)</span></label>
+                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Questions per Student <span className="text-neutral-600 font-normal">(Blank = All)</span></label>
                   <input
                     type="number"
                     min={1}
@@ -703,7 +714,7 @@ export default function ExamsView() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Batch Filter <span className="text-neutral-400 font-normal">(Optional)</span></label>
+                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Batch Filter <span className="text-neutral-600 font-normal">(Optional)</span></label>
                   <input
                     value={batchFilter}
                     onChange={e => setBatchFilter(e.target.value)}
@@ -713,7 +724,7 @@ export default function ExamsView() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Late Join Cutoff <span className="text-neutral-400 font-normal">(Minutes, optional)</span></label>
+                  <label className="block text-xs font-semibold text-[#2a2424] mb-1.5">Late Join Cutoff <span className="text-neutral-600 font-normal">(Minutes, optional)</span></label>
                   <input
                     type="number"
                     min={0}
@@ -726,7 +737,7 @@ export default function ExamsView() {
 
                 {/* Join Policy Selector Cards */}
                 <div className="sm:col-span-2 space-y-2.5">
-                  <label className="block text-xs font-semibold text-[#2a2424]">Join Policy</label>
+                  <label className="block text-xs font-semibold text-[#2a2424]">Timing Rule</label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label
                       className={`p-4 rounded-xl border cursor-pointer transition-all flex items-start space-x-3 ${
@@ -744,9 +755,9 @@ export default function ExamsView() {
                         className="mt-1 accent-brand-600"
                       />
                       <div>
-                        <span className="block font-semibold text-sm text-[#2a2424]">Synchronous (Fixed End)</span>
+                        <span className="block font-semibold text-sm text-[#2a2424]">Same End Time</span>
                         <p className="text-xs text-neutral-500 mt-0.5 leading-relaxed">
-                          Everyone finishes at the exact same stop time. Late joiners receive less time.
+                          Everyone stops at the same time. Students who join late get less time.
                         </p>
                       </div>
                     </label>
@@ -767,9 +778,9 @@ export default function ExamsView() {
                         className="mt-1 accent-brand-600"
                       />
                       <div>
-                        <span className="block font-semibold text-sm text-[#2a2424]">Rolling (Full Duration)</span>
+                        <span className="block font-semibold text-sm text-[#2a2424]">Full Time for Everyone</span>
                         <p className="text-xs text-neutral-500 mt-0.5 leading-relaxed">
-                          Every student gets the full exam duration starting from when they enter.
+                          Each student gets the full time limit from the moment they start.
                         </p>
                       </div>
                     </label>
@@ -790,9 +801,9 @@ export default function ExamsView() {
                       className="accent-brand-600 w-4 h-4 mt-0.5 rounded"
                     />
                     <div>
-                      <span className="text-sm font-semibold text-[#2a2424]">Enforce Safe Exam Browser Mode</span>
+                      <span className="text-sm font-semibold text-[#2a2424]">Keep Students on the Test Screen</span>
                       <p className="text-xs text-neutral-500 mt-0.5">
-                        Activates full-screen lockdown, window blur detection, clipboard/shortcut blocks, and audit logging.
+                        Turns on full screen, blocks copy/paste, and records if a student leaves the test window.
                       </p>
                     </div>
                   </label>

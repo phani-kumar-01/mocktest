@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
+import { useFeedback } from '../components/Feedback.js';
 
 export default function StudentsView() {
+  const { notify, confirm } = useFeedback();
   const [search, setSearch] = useState('');
   const [batchFilter, setBatchFilter] = useState('ALL');
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
@@ -37,28 +39,30 @@ export default function StudentsView() {
       setStatusMsg(`Student ${rollNo} created successfully`);
       refetch();
     } catch (err: any) {
-      alert(err.message || 'Failed to create student');
+      notify(err.message || 'Could not add student', 'error');
     }
   };
 
   const handleResetPassword = async (id: string, roll: string) => {
-    if (!confirm(`Reset password for ${roll} to their roll number?`)) return;
+    const ok = await confirm(`Reset password for ${roll} to their roll number?`, { title: 'Reset password', confirmLabel: 'Reset' });
+    if (!ok) return;
     try {
       await api.post(`/admin/students/${id}/reset-password`);
       setStatusMsg(`Password for ${roll} reset to default`);
     } catch (err: any) {
-      alert(err.message || 'Failed to reset password');
+      notify(err.message || 'Could not reset password', 'error');
     }
   };
 
   const handleDeactivate = async (id: string, roll: string) => {
-    if (!confirm(`Deactivate student ${roll}? They will no longer be able to log in.`)) return;
+    const ok = await confirm(`Deactivate student ${roll}? They will no longer be able to sign in.`, { title: 'Deactivate student', confirmLabel: 'Deactivate', danger: true });
+    if (!ok) return;
     try {
       await api.delete(`/admin/students/${id}`);
       setStatusMsg(`Student ${roll} deactivated successfully`);
       refetch();
     } catch (err: any) {
-      alert(err.message || 'Failed to deactivate student');
+      notify(err.message || 'Could not deactivate student', 'error');
     }
   };
 
@@ -84,7 +88,7 @@ export default function StudentsView() {
       setEditingStudent(null);
       refetch();
     } catch (err: any) {
-      alert(err.message || 'Failed to update student');
+      notify(err.message || 'Could not update student', 'error');
     }
   };
 
@@ -134,7 +138,7 @@ export default function StudentsView() {
       setImportResult(res);
       refetch();
     } catch (err: any) {
-      alert(err.message || 'Import failed');
+      notify(err.message || 'Could not upload the student list', 'error');
     }
   };
 
@@ -144,7 +148,7 @@ export default function StudentsView() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Students</h1>
-          <p className="text-neutral-500 text-sm">Manage enrolled students and credentials</p>
+          <p className="text-neutral-500 text-sm">Manage your student list and sign-in details</p>
         </div>
 
         <div className="flex items-center space-x-2.5">
@@ -153,13 +157,13 @@ export default function StudentsView() {
             disabled={filteredStudents.length === 0}
             className="btn-secondary btn-md"
           >
-            Export CSV
+            Download List
           </button>
           <button
             onClick={() => { setImportResult(null); setImportFile(null); setShowImportModal(true); }}
             className="btn-secondary btn-md"
           >
-            Import Roster
+            Upload List
           </button>
           <button
             onClick={() => setShowCreateModal(true)}
@@ -173,7 +177,7 @@ export default function StudentsView() {
       {statusMsg && (
         <div className="bg-brand-50 text-brand-700 p-3 rounded-lg border border-red-100 text-sm flex items-center justify-between font-medium">
           <span>{statusMsg}</span>
-          <button onClick={() => setStatusMsg(null)} className="btn-ghost btn-sm px-2">✕</button>
+          <button onClick={() => setStatusMsg(null)} aria-label="Dismiss message" className="btn-ghost btn-sm px-2.5">✕</button>
         </div>
       )}
 
@@ -213,9 +217,9 @@ export default function StudentsView() {
       </div>
 
       {/* Students Table */}
-      <div className="bg-white rounded border border-black overflow-hidden">
-        <table className="w-full text-left text-sm text-black">
-          <thead className="bg-neutral-100 border-b border-black text-xs font-bold text-black uppercase">
+      <div className="bg-white rounded border border-red-100 overflow-hidden">
+        <table className="w-full text-left text-sm text-ink">
+          <thead className="bg-neutral-100 border-b border-red-100 text-xs font-bold text-ink uppercase">
             <tr>
               <th className="py-3 px-4">Roll Number</th>
               <th className="py-3 px-4">Student Name</th>
@@ -224,19 +228,19 @@ export default function StudentsView() {
               <th className="py-3 px-4 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y border-b border-black">
+          <tbody className="divide-y border-b border-red-100">
             {isLoading ? (
-              <tr><td colSpan={5} className="py-8 text-center text-neutral-500">Loading directory...</td></tr>
+              <tr><td colSpan={5} className="py-8 text-center text-neutral-500">Loading student list...</td></tr>
             ) : filteredStudents.length === 0 ? (
               <tr><td colSpan={5} className="py-8 text-center text-neutral-500">No students found.</td></tr>
             ) : (
               filteredStudents.map((s: any) => (
                 <tr key={s.id} className="hover:bg-neutral-50 transition-colors">
-                  <td className="py-3 px-4 font-mono font-bold text-black">{s.rollNo}</td>
-                  <td className="py-3 px-4 font-medium text-black">{s.name}</td>
+                  <td className="py-3 px-4 font-mono font-bold text-ink">{s.rollNo}</td>
+                  <td className="py-3 px-4 font-medium text-ink">{s.name}</td>
                   <td className="py-3 px-4 text-neutral-600">{s.email || '—'}</td>
                   <td className="py-3 px-4">
-                    <span className="px-2 py-0.5 bg-neutral-100 border border-neutral-400 rounded text-xs text-black font-mono">
+                    <span className="px-2 py-0.5 bg-neutral-100 border border-neutral-400 rounded text-xs text-ink font-mono">
                       {s.batch}
                     </span>
                   </td>
@@ -293,7 +297,7 @@ export default function StudentsView() {
                 onChange={e => setEditActive(e.target.checked)}
                 className="accent-brand-600 w-4 h-4 rounded"
               />
-              Account Active (can log in)
+              Account Active (can sign in)
             </label>
             <div className="flex justify-end space-x-2 pt-3 border-t border-red-100">
               <button type="button" onClick={() => setEditingStudent(null)} className="btn-secondary btn-md">Cancel</button>
@@ -306,23 +310,23 @@ export default function StudentsView() {
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
-          <form onSubmit={handleCreate} className="bg-white rounded max-w-md w-full border-2 border-black p-6 space-y-4">
-            <h3 className="text-lg font-bold text-black uppercase">Add New Student</h3>
+          <form onSubmit={handleCreate} className="bg-white rounded max-w-md w-full border-2 border-red-100 p-6 space-y-4">
+            <h3 className="text-lg font-bold text-ink uppercase">Add New Student</h3>
             <div>
-              <label className="block text-xs font-bold uppercase text-black mb-1">Roll Number</label>
-              <input required value={rollNo} onChange={e => setRollNo(e.target.value)} placeholder="Enter Roll Number" className="w-full px-3 py-2 border border-black rounded text-sm text-black" />
+              <label className="block text-xs font-bold uppercase text-ink mb-1">Roll Number</label>
+              <input required value={rollNo} onChange={e => setRollNo(e.target.value)} placeholder="Enter Roll Number" className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink" />
             </div>
             <div>
-              <label className="block text-xs font-bold uppercase text-black mb-1">Name</label>
-              <input required value={name} onChange={e => setName(e.target.value)} placeholder="Full Name" className="w-full px-3 py-2 border border-black rounded text-sm text-black" />
+              <label className="block text-xs font-bold uppercase text-ink mb-1">Name</label>
+              <input required value={name} onChange={e => setName(e.target.value)} placeholder="Full Name" className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink" />
             </div>
             <div>
-              <label className="block text-xs font-bold uppercase text-black mb-1">Email</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="student@college.edu" className="w-full px-3 py-2 border border-black rounded text-sm text-black" />
+              <label className="block text-xs font-bold uppercase text-ink mb-1">Email</label>
+              <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="student@college.edu" className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink" />
             </div>
             <div>
-              <label className="block text-xs font-bold uppercase text-black mb-1">Batch / Section</label>
-              <input value={batch} onChange={e => setBatch(e.target.value)} placeholder="2026" className="w-full px-3 py-2 border border-black rounded text-sm text-black" />
+              <label className="block text-xs font-bold uppercase text-ink mb-1">Batch / Section</label>
+              <input value={batch} onChange={e => setBatch(e.target.value)} placeholder="2026" className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink" />
             </div>
             <div className="flex justify-end space-x-2 pt-3 border-t border-red-100">
               <button type="button" onClick={() => setShowCreateModal(false)} className="btn-secondary btn-md">Cancel</button>
@@ -335,10 +339,10 @@ export default function StudentsView() {
       {/* Import Modal */}
       {showImportModal && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded max-w-lg w-full border-2 border-black p-6 space-y-4">
-            <h3 className="text-lg font-bold text-black uppercase">Import Students from CSV / XLSX</h3>
+          <div className="bg-white rounded max-w-lg w-full border-2 border-red-100 p-6 space-y-4">
+            <h3 className="text-lg font-bold text-ink uppercase">Upload Student List (CSV / Excel)</h3>
             <p className="text-xs text-neutral-600">
-              Columns required: <code className="font-bold">roll_no, name, email, batch</code>. First row is header.
+              Your file should have these columns: <code className="font-bold">roll_no, name, email, batch</code>. Put them in the first row.
             </p>
 
             <form onSubmit={handleImport} className="space-y-4">
@@ -347,22 +351,22 @@ export default function StudentsView() {
                 accept=".csv, .xlsx"
                 required
                 onChange={e => setImportFile(e.target.files?.[0] || null)}
-                className="w-full text-xs text-black file:mr-4 file:py-2 file:px-4 file:rounded file:border file:border-black file:text-xs file:font-bold file:bg-neutral-100 file:text-black hover:file:bg-neutral-200 cursor-pointer"
+                className="w-full text-xs text-ink file:mr-4 file:py-2 file:px-4 file:rounded file:border file:border-red-100 file:text-xs file:font-bold file:bg-neutral-100 file:text-ink hover:file:bg-neutral-200 cursor-pointer"
               />
 
               <div className="flex justify-end space-x-2 pt-3 border-t border-red-100">
                 <button type="button" onClick={() => setShowImportModal(false)} className="btn-secondary btn-md">Close</button>
-                <button type="submit" className="btn-primary btn-md">Import File</button>
+                <button type="submit" className="btn-primary btn-md">Upload File</button>
               </div>
             </form>
 
             {importResult && (
-              <div className="bg-neutral-50 p-4 rounded border border-black space-y-2 text-sm">
-                <p className="font-bold text-black uppercase">Import Summary:</p>
-                <p className="text-black font-semibold">Created: {importResult.created} students</p>
-                <p className="text-black font-semibold">Updated: {importResult.updated} students</p>
+              <div className="bg-neutral-50 p-4 rounded border border-red-100 space-y-2 text-sm">
+                <p className="font-bold text-ink uppercase">Upload Summary:</p>
+                <p className="text-ink font-semibold">Added: {importResult.created} students</p>
+                <p className="text-ink font-semibold">Updated: {importResult.updated} students</p>
                 {importResult.errors?.length > 0 && (
-                  <p className="text-black font-bold">Errors: {importResult.errors.length} rows</p>
+                  <p className="text-ink font-bold">Skipped rows: {importResult.errors.length}</p>
                 )}
               </div>
             )}

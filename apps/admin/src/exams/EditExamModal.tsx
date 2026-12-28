@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 
 interface EditExamModalProps {
@@ -30,6 +30,14 @@ export default function EditExamModal({ exam, onClose, onSaved }: EditExamModalP
   const [negativeMarking, setNegativeMarking] = useState(Boolean(exam.negativeMarking));
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isSaving, onClose]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,13 +84,13 @@ export default function EditExamModal({ exam, onClose, onSaved }: EditExamModalP
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-red-100 shrink-0 bg-white">
           <div>
-            <h3 className="text-lg font-bold text-[#2a2424]">Edit Exam Settings</h3>
+            <h3 className="text-lg font-bold text-[#2a2424]">Edit Test Settings</h3>
             <p className="text-xs text-neutral-500">
               Status: <span className="uppercase font-semibold">{exam.status}</span>
-              {isLive ? ' • Duration locked while live (use Extend Time)' : ''}
+              {isLive ? ' • Time limit is locked while live (use Add Time instead)' : ''}
             </p>
           </div>
-          <button type="button" onClick={onClose} className="btn-ghost btn-sm text-lg px-2">
+          <button type="button" onClick={onClose} aria-label="Close modal" className="btn-ghost btn-sm text-lg px-2.5">
             ✕
           </button>
         </div>
@@ -97,7 +105,7 @@ export default function EditExamModal({ exam, onClose, onSaved }: EditExamModalP
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold mb-1.5">Exam Title *</label>
+              <label className="block text-xs font-semibold mb-1.5">Test Title *</label>
               <input
                 required
                 value={title}
@@ -128,19 +136,19 @@ export default function EditExamModal({ exam, onClose, onSaved }: EditExamModalP
             </div>
 
             <div>
-              <label className="block text-xs font-semibold mb-1.5">Join Policy</label>
+              <label className="block text-xs font-semibold mb-1.5">Timing Rule</label>
               <select
                 value={joinPolicy}
                 onChange={e => setJoinPolicy(e.target.value as 'FIXED_END' | 'FULL_DURATION')}
                 className="w-full px-3.5 py-2 border border-red-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-100 focus:border-brand-500"
               >
-                <option value="FULL_DURATION">Rolling (Full Duration)</option>
-                <option value="FIXED_END">Synchronous (Fixed End)</option>
+                <option value="FULL_DURATION">Full Time for Everyone</option>
+                <option value="FIXED_END">Same End Time</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold mb-1.5">Exam Max Marks</label>
+              <label className="block text-xs font-semibold mb-1.5">Total Marks</label>
               <input
                 type="number"
                 min={1}
@@ -190,7 +198,7 @@ export default function EditExamModal({ exam, onClose, onSaved }: EditExamModalP
                 min={1}
                 value={questionsPerStudent}
                 onChange={e => setQuestionsPerStudent(e.target.value)}
-                placeholder="Show all questions in this exam"
+                placeholder="Show all questions in this test"
                 className="w-full px-3.5 py-2 border border-red-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-red-100 focus:border-brand-500"
               />
             </div>

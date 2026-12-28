@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { api } from '../lib/api.js';
 
@@ -22,7 +22,7 @@ const navItems = [
   },
   {
     to: '/admin/exams',
-    label: 'Exams',
+    label: 'Tests',
     icon: (
       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" />
@@ -33,7 +33,7 @@ const navItems = [
   },
   {
     to: '/admin/monitor',
-    label: 'Proctoring',
+    label: 'Live Watch',
     icon: (
       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <circle cx="12" cy="12" r="2.5" />
@@ -64,7 +64,7 @@ const navItems = [
   },
   {
     to: '/admin/mail',
-    label: 'Reports & Mail',
+    label: 'Email Reports',
     icon: (
       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="5" width="18" height="14" rx="2" />
@@ -87,6 +87,16 @@ const navItems = [
 
 export default function AdminShell({ user, children }: ShellProps) {
   const navigate = useNavigate();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
 
   const handleLogout = async () => {
     await api.post('/auth/logout?role=admin');
@@ -97,19 +107,29 @@ export default function AdminShell({ user, children }: ShellProps) {
   return (
     <div className="min-h-screen bg-[#fcfafa] text-[#2a2424] flex flex-col">
       {/* Top Header */}
-      <header className="bg-white text-[#2a2424] px-6 py-3.5 flex items-center justify-between border-b border-red-100 z-20">
-        <div className="flex items-center space-x-3">
-          <span className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 border border-red-100 flex items-center justify-center font-bold text-sm">
+      <header className="bg-white text-[#2a2424] px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 border-b border-red-100 z-20">
+        <div className="flex items-center space-x-2.5 sm:space-x-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open navigation menu"
+            className="md:hidden btn-secondary btn-sm px-2.5"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+          <span className="w-8 h-8 rounded-lg bg-brand-50 text-brand-700 border border-red-100 flex items-center justify-center font-bold text-sm shrink-0">
             E
           </span>
-          <span className="font-bold text-base tracking-tight text-[#2a2424]">Elite Mock Test</span>
-          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-100">Admin</span>
+          <span className="font-bold text-sm sm:text-base tracking-tight text-[#2a2424] truncate">Elite Mock Test</span>
+          <span className="hidden sm:inline-flex text-xs font-medium px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-100">Teacher</span>
         </div>
 
-        <div className="flex items-center space-x-4 text-sm">
-          <div className="text-right">
+        <div className="flex items-center space-x-3 sm:space-x-4 text-sm shrink-0">
+          <div className="hidden sm:block text-right">
             <span className="block font-semibold text-[#2a2424] leading-tight">{user.name}</span>
-            <span className="block text-xs text-neutral-500">@{user.username || 'admin'}</span>
+            <span className="block text-xs text-neutral-600">@{user.username || 'teacher'}</span>
           </div>
           <button
             onClick={handleLogout}
@@ -121,8 +141,8 @@ export default function AdminShell({ user, children }: ShellProps) {
       </header>
 
       <div className="flex-1 flex overflow-hidden">
-        {/* Sidebar */}
-        <aside className="w-60 bg-white border-r border-red-100 flex flex-col py-4 px-3 space-y-1 shrink-0">
+        {/* Desktop Sidebar */}
+        <aside className="hidden md:flex w-60 bg-white border-r border-red-100 flex-col py-4 px-3 space-y-1 shrink-0">
           {navItems.map(item => (
             <NavLink
               key={item.to}
@@ -141,8 +161,55 @@ export default function AdminShell({ user, children }: ShellProps) {
           ))}
         </aside>
 
+        {/* Mobile Sidebar Drawer */}
+        {mobileNavOpen && (
+          <div
+            className="fixed inset-0 z-50 md:hidden bg-neutral-900/45 flex"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Navigation menu"
+              className="w-64 max-w-[82vw] bg-white h-full border-r border-red-100 shadow-xl flex flex-col"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-4 py-3.5 border-b border-red-100">
+                <span className="font-bold text-sm text-[#2a2424]">Menu</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileNavOpen(false)}
+                  aria-label="Close navigation menu"
+                  className="btn-ghost btn-sm text-base px-2.5"
+                >
+                  ✕
+                </button>
+              </div>
+              <nav className="flex-1 overflow-y-auto py-3 px-3 space-y-1">
+                {navItems.map(item => (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    onClick={() => setMobileNavOpen(false)}
+                    className={({ isActive }) =>
+                      `flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm transition-colors border ${
+                        isActive
+                          ? 'bg-brand-50 text-brand-700 font-semibold border-red-100 shadow-sm'
+                          : 'text-neutral-600 hover:bg-red-50/60 hover:text-brand-700 font-medium border-transparent'
+                      }`
+                    }
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </NavLink>
+                ))}
+              </nav>
+            </div>
+          </div>
+        )}
+
         {/* Content Body */}
-        <main className="flex-1 overflow-y-auto p-8 bg-[#fcfafa]">
+        <main className="flex-1 overflow-y-auto p-4 sm:p-8 bg-[#fcfafa]">
           {children}
         </main>
       </div>

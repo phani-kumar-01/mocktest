@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams, Link } from 'react-router-dom';
 import { api, apiUrl } from '../lib/api.js';
 import MailDispatchView from '../mail/MailDispatchView.js';
+import { useFeedback } from '../components/Feedback.js';
 import {
   BarChart,
   Bar,
@@ -14,6 +15,7 @@ import {
 } from 'recharts';
 
 export default function ResultsView() {
+  const { notify, confirm } = useFeedback();
   const [searchParams, setSearchParams] = useSearchParams();
   const examIdParam = searchParams.get('examId') || '';
   const [activeTab, setActiveTab] = useState<'table' | 'heatmap' | 'charts' | 'mail'>('table');
@@ -32,7 +34,8 @@ export default function ResultsView() {
   const { data: scorerHealth, refetch: refetchScorerHealth, isFetching: checkingScorer } = useQuery({
     queryKey: ['adminScorerHealth'],
     queryFn: () => api.get('/admin/scorer/health'),
-    refetchInterval: 10000
+    refetchInterval: 10000,
+    refetchIntervalInBackground: false
   });
 
   // Exams list for dropdown
@@ -90,8 +93,9 @@ export default function ResultsView() {
       await api.put(`/admin/exams/${selectedExamId}/scoring`, { assignmentMarks: Number(assignmentMarksInput) });
       setShowScoringModal(false);
       refetchResults();
+      notify('Scoring settings updated.', 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to update scoring');
+      notify(err.message || 'Could not update scoring', 'error');
     }
   };
 
@@ -101,21 +105,24 @@ export default function ResultsView() {
     try {
       await api.post(`/admin/exams/${selectedExamId}/compute`);
       await Promise.all([refetchResults(), refetchAnalytics()]);
+      notify('Results recalculated.', 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to recompute results');
+      notify(err.message || 'Could not recalculate results', 'error');
     } finally {
       setIsRecomputing(false);
     }
   };
 
   const handlePublishMails = async () => {
-    if (!confirm('Publish results and enqueue emails to all students?')) return;
+    const ok = await confirm('Share results and send emails to all students?', { title: 'Send all reports', confirmLabel: 'Send All' });
+    if (!ok) return;
     setIsPublishing(true);
     try {
       await api.post(`/admin/exams/${selectedExamId}/publish`);
       setActiveTab('mail');
+      notify('Emails scheduled to send.', 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to publish results');
+      notify(err.message || 'Could not send results', 'error');
     } finally {
       setIsPublishing(false);
     }
@@ -155,12 +162,12 @@ export default function ResultsView() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Results &amp; Analytics</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Results &amp; Insights</h1>
             <button
               type="button"
               onClick={() => refetchScorerHealth()}
               disabled={checkingScorer}
-              title="Click to check / wake Service 2"
+              title="Click to check auto-grading status"
               className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full border border-red-100 bg-white text-xs font-medium text-[#2a2424]"
             >
               <span className={`w-2.5 h-2.5 rounded-full ${
@@ -172,14 +179,14 @@ export default function ResultsView() {
               }`}></span>
               <span>
                 {scorerHealth?.status === 'online'
-                  ? `Service 2 Online${scorerHealth.memoryMb ? ` (${scorerHealth.memoryMb.rss} MB)` : ''}`
+                  ? 'Auto-Grading: Ready'
                   : scorerHealth?.status === 'sleeping'
-                  ? 'Service 2 Sleeping'
-                  : 'Local Mode'}
+                  ? 'Auto-Grading: Standby'
+                  : 'Auto-Grading: Off'}
               </span>
             </button>
           </div>
-          <p className="text-neutral-500 text-sm">Automated evaluation: student mastery, topics good at, and topics left to learn</p>
+          <p className="text-neutral-500 text-sm">See student scores, strong topics, and areas that need more practice</p>
         </div>
 
         {exams.length > 0 && (
@@ -202,7 +209,7 @@ export default function ResultsView() {
               disabled={isRecomputing}
               className="btn-secondary btn-md"
             >
-              {isRecomputing ? 'Recomputing...' : 'Recompute'}
+              {isRecomputing ? 'Recalculating...' : 'Recalculate'}
             </button>
 
             <a
@@ -224,7 +231,7 @@ export default function ResultsView() {
               to={`/admin/mail?examId=${selectedExamId}`}
               className="btn-secondary btn-md"
             >
-              Mail Dispatch
+              Email Reports
             </Link>
 
             <button
@@ -232,7 +239,7 @@ export default function ResultsView() {
               disabled={isPublishing}
               className="btn-primary btn-md"
             >
-              {isPublishing ? 'Publishing...' : 'Publish & Email'}
+              {isPublishing ? 'Sending...' : 'Share & Email All'}
             </button>
           </div>
         )}
@@ -242,7 +249,7 @@ export default function ResultsView() {
       {service2Analytics?.summary?.pendingReviewCount > 0 && (
         <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl flex flex-wrap items-center justify-between gap-3 text-sm">
           <span>
-            <strong>{service2Analytics.summary.pendingReviewCount}</strong> student result(s) are waiting for teacher review before publishing &amp; email.
+            <strong>{service2Analytics.summary.pendingReviewCount}</strong> student result(s) are waiting for your review before sending emails.
           </span>
           <Link to={`/admin/speaking?examId=${selectedExamId}`} className="btn-primary btn-sm">
             Open Speaking Review
@@ -251,10 +258,10 @@ export default function ResultsView() {
       )}
 
       {exams.length === 0 ? (
-        <div className="bg-white rounded-xl border border-black p-12 text-center space-y-2">
-          <p className="text-base font-semibold text-black">No exams created yet</p>
+        <div className="bg-white rounded-xl border border-red-100 p-12 text-center space-y-2">
+          <p className="text-base font-semibold text-ink">No tests created yet</p>
           <p className="text-sm text-slate-500">
-            Create an exam and upload its MCQ Excel sheet in <strong>Exams &amp; Schedule</strong> to see results and analytics here.
+            Create a test and upload its question sheet in <strong>Tests</strong> to see results and reports here.
           </p>
         </div>
       ) : (
@@ -264,31 +271,31 @@ export default function ResultsView() {
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-6 border-y border-neutral-200 divide-y sm:divide-y-0 sm:divide-x divide-neutral-200">
           <div className="py-5 sm:pr-5 space-y-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-500">Attempts</span>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-black">{summary.totalAttempts}</p>
+            <span className="text-xs font-medium uppercase tracking-[0.12em] text-neutral-500">Attempts</span>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-ink">{summary.totalAttempts}</p>
           </div>
           <div className="py-5 sm:px-5 space-y-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-500">Pass Rate</span>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-black">{summary.passRate}%</p>
+            <span className="text-xs font-medium uppercase tracking-[0.12em] text-neutral-500">Pass Rate</span>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-ink">{summary.passRate}%</p>
           </div>
           <div className="py-5 sm:px-5 space-y-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-500">Passed / Failed</span>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-black">
-              {summary.passedCount}<span className="text-lg font-normal text-neutral-400"> / {summary.totalAttempts - summary.passedCount}</span>
+            <span className="text-xs font-medium uppercase tracking-[0.12em] text-neutral-500">Passed / Failed</span>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-ink">
+              {summary.passedCount}<span className="text-lg font-normal text-neutral-600"> / {summary.totalAttempts - summary.passedCount}</span>
             </p>
           </div>
           <div className="py-5 sm:px-5 space-y-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-500">Average</span>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-black">{summary.avgTotal}</p>
+            <span className="text-xs font-medium uppercase tracking-[0.12em] text-neutral-500">Average</span>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-ink">{summary.avgTotal}</p>
           </div>
           <div className="py-5 sm:px-5 space-y-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-500">Median</span>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-black">{summary.medianTotal}</p>
+            <span className="text-xs font-medium uppercase tracking-[0.12em] text-neutral-500">Median</span>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-ink">{summary.medianTotal}</p>
           </div>
           <div className="py-5 sm:pl-5 space-y-1">
-            <span className="text-[11px] font-medium uppercase tracking-[0.12em] text-neutral-500">High / Low</span>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums text-black">
-              {summary.highestTotal}<span className="text-lg font-normal text-neutral-400"> / {summary.lowestTotal}</span>
+            <span className="text-xs font-medium uppercase tracking-[0.12em] text-neutral-500">High / Low</span>
+            <p className="text-3xl font-semibold tracking-tight tabular-nums text-ink">
+              {summary.highestTotal}<span className="text-lg font-normal text-neutral-600"> / {summary.lowestTotal}</span>
             </p>
           </div>
         </div>
@@ -326,14 +333,14 @@ export default function ResultsView() {
       {activeTab === 'table' && (
         <div className="space-y-4">
           {/* Filter Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-neutral-50 border border-black rounded">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 bg-neutral-50 border border-red-100 rounded">
             <div className="flex items-center space-x-3 flex-1 max-w-lg">
               <input
                 type="text"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
                 placeholder="Search by student name or roll number..."
-                className="w-full px-3.5 py-1.5 border border-black rounded text-xs bg-white text-black"
+                className="w-full px-3.5 py-1.5 border border-red-100 rounded text-xs bg-white text-ink"
               />
             </div>
 
@@ -341,7 +348,7 @@ export default function ResultsView() {
               <select
                 value={topicFilter}
                 onChange={e => setTopicFilter(e.target.value)}
-                className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-semibold"
+                className="px-3 py-1.5 border border-red-100 rounded text-xs bg-white text-ink font-semibold"
               >
                 <option value="">All Topics</option>
                 {allTopics.map((t: string) => (
@@ -352,7 +359,7 @@ export default function ResultsView() {
               <select
                 value={statusFilter}
                 onChange={e => setStatusFilter(e.target.value)}
-                className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-semibold"
+                className="px-3 py-1.5 border border-red-100 rounded text-xs bg-white text-ink font-semibold"
               >
                 <option value="">All Results</option>
                 <option value="passed">Passed Only</option>
@@ -362,7 +369,7 @@ export default function ResultsView() {
               <select
                 value={sortBy}
                 onChange={e => setSortBy(e.target.value as 'score_desc' | 'score_asc' | 'roll_asc')}
-                className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-semibold"
+                className="px-3 py-1.5 border border-red-100 rounded text-xs bg-white text-ink font-semibold"
               >
                 <option value="score_desc">Sort: High → Low</option>
                 <option value="score_asc">Sort: Low → High</option>
@@ -373,9 +380,9 @@ export default function ResultsView() {
             </div>
           </div>
 
-          <div className="bg-white rounded border border-black overflow-hidden">
-            <table className="w-full text-left text-xs text-black">
-              <thead className="bg-neutral-100 text-xs text-black font-bold border-b border-black uppercase">
+          <div className="bg-white rounded border border-red-100 overflow-hidden">
+            <table className="w-full text-left text-xs text-ink">
+              <thead className="bg-neutral-100 text-xs text-ink font-bold border-b border-red-100 uppercase">
                 <tr>
                   <th className="py-3 px-3">Roll No</th>
                   <th className="py-3 px-3">Student Name</th>
@@ -386,7 +393,7 @@ export default function ResultsView() {
                   <th className="py-3 px-3 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y border-b border-black">
+              <tbody className="divide-y border-b border-red-100">
                 {filteredRows.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-neutral-500 font-bold">
@@ -396,16 +403,16 @@ export default function ResultsView() {
                 ) : (
                   filteredRows.map((r: any) => (
                     <tr key={r.studentId} className="hover:bg-neutral-50">
-                      <td className="py-3 px-3 font-mono font-bold text-black">{r.rollNo}</td>
-                      <td className="py-3 px-3 font-semibold text-black">
+                      <td className="py-3 px-3 font-mono font-bold text-ink">{r.rollNo}</td>
+                      <td className="py-3 px-3 font-semibold text-ink">
                         <div>{r.name}</div>
-                        <div className="text-[10px] text-neutral-500">{r.correctCount} Correct, {r.wrongCount} Wrong, {r.unansweredCount} Left</div>
+                        <div className="text-xs text-neutral-500">{r.correctCount} Correct, {r.wrongCount} Wrong, {r.unansweredCount} Left</div>
                       </td>
                       <td className="py-3 px-2 text-center font-mono font-bold text-sm">
-                        {r.total.toFixed(1)} <span className="text-[10px] text-neutral-500 font-normal">/ 100</span>
+                        {r.total.toFixed(1)} <span className="text-xs text-neutral-500 font-normal">/ 100</span>
                       </td>
                       <td className="py-3 px-2">
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded border border-black uppercase ${r.passed ? 'bg-black text-white' : 'bg-neutral-100 text-black'}`}>
+                        <span className={`text-xs font-bold px-2 py-0.5 rounded border border-red-100 uppercase ${r.passed ? 'bg-brand-600 text-white' : 'bg-neutral-100 text-ink'}`}>
                           {r.passed ? 'PASS' : 'FAIL'}
                         </span>
                       </td>
@@ -415,13 +422,13 @@ export default function ResultsView() {
                             Array.from(new Set<string>(r.goodAtTopics)).map((topic: string) => (
                               <span
                                 key={topic}
-                                className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium text-[11px] inline-flex items-center"
+                                className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium text-xs inline-flex items-center"
                               >
                                 ✓ {topic}
                               </span>
                             ))
                           ) : (
-                            <span className="text-neutral-400 italic text-[11px]">No topics above 70%</span>
+                            <span className="text-neutral-600 italic text-xs">No topics above 70%</span>
                           )}
                         </div>
                       </td>
@@ -431,13 +438,13 @@ export default function ResultsView() {
                             Array.from(new Set<string>(r.leftToLearnTopics)).map((topic: string) => (
                               <span
                                 key={topic}
-                                className="px-2 py-0.5 rounded-full bg-red-50 text-brand-700 border border-red-200 font-medium text-[11px] inline-flex items-center"
+                                className="px-2 py-0.5 rounded-full bg-red-50 text-brand-700 border border-red-200 font-medium text-xs inline-flex items-center"
                               >
                                 ⚠ {topic}
                               </span>
                             ))
                           ) : (
-                            <span className="text-emerald-700 font-semibold text-[11px]">✓ Mastered all topics</span>
+                            <span className="text-emerald-700 font-semibold text-xs">✓ Mastered all topics</span>
                           )}
                         </div>
                       </td>
@@ -460,34 +467,34 @@ export default function ResultsView() {
 
       {/* Tab 2: Topic Mastery Heatmap */}
       {activeTab === 'heatmap' && matrixData && (
-        <div className="bg-white rounded border border-black p-5 space-y-4">
-          <div className="flex items-center justify-between text-xs text-neutral-600 pb-2 border-b border-black font-semibold">
+        <div className="bg-white rounded border border-red-100 p-5 space-y-4">
+          <div className="flex items-center justify-between text-xs text-neutral-600 pb-2 border-b border-red-100 font-semibold">
             <span>Guide: Black (≥70% Strong - Good At), Gray (50–69% Average), White/Light (&lt;50% Weak - Left to Learn).</span>
             <span>{matrixData.rows?.length} Students × {matrixData.topics?.length} Topics</span>
           </div>
 
-          <div className="overflow-x-auto max-h-[600px] overflow-y-auto border border-black">
+          <div className="overflow-x-auto max-h-[600px] overflow-y-auto border border-red-100">
             <table className="w-full text-xs text-center border-collapse">
-              <thead className="bg-neutral-100 sticky top-0 z-10 font-bold text-black border-b border-black">
+              <thead className="bg-neutral-100 sticky top-0 z-10 font-bold text-ink border-b border-red-100">
                 <tr>
-                  <th className="p-2 text-left sticky left-0 bg-neutral-100 min-w-[120px] border-r border-black">Roll Number</th>
+                  <th className="p-2 text-left sticky left-0 bg-neutral-100 min-w-[120px] border-r border-red-100">Roll Number</th>
                   {matrixData.topics.map((t: string) => (
-                    <th key={t} className="p-2 min-w-[90px] border-r border-black">{t}</th>
+                    <th key={t} className="p-2 min-w-[90px] border-r border-red-100">{t}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y border-b border-black">
+              <tbody className="divide-y border-b border-red-100">
                 {matrixData.rows.map((row: any) => (
                   <tr key={row.studentId}>
-                    <td className="p-2 text-left font-mono font-bold sticky left-0 bg-white border-r border-black">
+                    <td className="p-2 text-left font-mono font-bold sticky left-0 bg-white border-r border-red-100">
                       {row.rollNo}
                     </td>
                     {matrixData.topics.map((topic: string) => {
                       const score = row.scores[topic];
-                      if (!score) return <td key={topic} className="p-2 text-neutral-400 border-r border-neutral-200">—</td>;
+                      if (!score) return <td key={topic} className="p-2 text-neutral-600 border-r border-neutral-200">—</td>;
 
-                      let cellBg = 'bg-neutral-200 text-black font-semibold';
-                      if (score.level === 'strong') cellBg = 'bg-black text-white font-bold';
+                      let cellBg = 'bg-neutral-200 text-ink font-semibold';
+                      if (score.level === 'strong') cellBg = 'bg-brand-600 text-white font-bold';
                       if (score.level === 'weak') cellBg = 'bg-neutral-50 text-neutral-600';
 
                       return (
@@ -511,7 +518,7 @@ export default function ResultsView() {
             <div className="bg-white rounded-xl border border-red-100 p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-50 pb-3">
                 <div>
-                  <h3 className="text-sm font-bold text-[#2a2424] uppercase tracking-wide">Post-Exam Analytics (Service 2)</h3>
+                  <h3 className="text-sm font-bold text-[#2a2424] uppercase tracking-wide">Test Summary</h3>
                   <p className="text-xs text-neutral-500">
                     Generated {new Date(service2Analytics.generatedAt).toLocaleString()}
                   </p>
@@ -525,7 +532,7 @@ export default function ResultsView() {
                   </span>
                   {service2Analytics.typingSummary?.responses > 0 && (
                     <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
-                      Typing: {service2Analytics.typingSummary.avgWpm} WPM · {service2Analytics.typingSummary.avgAccuracyPct}% acc
+                      Typing: {service2Analytics.typingSummary.avgWpm} words/min · {service2Analytics.typingSummary.avgAccuracyPct}% accurate
                     </span>
                   )}
                   <button
@@ -564,7 +571,7 @@ export default function ResultsView() {
                   {service2Analytics.scoreSpread.map((b: any) => (
                     <div key={b.bucket} className="p-3 rounded-lg bg-[#fcfafa] border border-red-100 text-center">
                       <div className="text-lg font-bold text-[#2a2424] tabular-nums">{b.count}</div>
-                      <div className="text-[11px] text-neutral-500 font-medium">{b.bucket}%</div>
+                      <div className="text-xs text-neutral-500 font-medium">{b.bucket}%</div>
                     </div>
                   ))}
                 </div>
@@ -590,8 +597,8 @@ export default function ResultsView() {
             </div>
           )}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white p-6 rounded border border-black space-y-3">
-            <h4 className="font-bold text-black text-base uppercase">Score Distribution</h4>
+          <div className="bg-white p-6 rounded border border-red-100 space-y-3">
+            <h4 className="font-bold text-ink text-base uppercase">Score Distribution</h4>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={summary.distribution}>
@@ -604,8 +611,8 @@ export default function ResultsView() {
             </div>
           </div>
 
-          <div className="bg-white p-6 rounded border border-black space-y-3">
-            <h4 className="font-bold text-black text-base uppercase">Class Weak Topics (Lowest Average %)</h4>
+          <div className="bg-white p-6 rounded border border-red-100 space-y-3">
+            <h4 className="font-bold text-ink text-base uppercase">Class Weak Topics (Lowest Average %)</h4>
             <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={matrixData?.classWeak || []} layout="vertical">
@@ -633,11 +640,11 @@ export default function ResultsView() {
       {/* Complete Student Sub-Analytics Drilldown Drawer */}
       {selectedStudentId && studentAnalysis && (
         <div className="fixed inset-0 z-50 bg-neutral-900/45 backdrop-blur-[2px] flex justify-end">
-          <div className="bg-white w-full max-w-3xl h-full border-l-2 border-black p-6 overflow-y-auto space-y-6 text-black">
+          <div className="bg-white w-full max-w-3xl h-full border-l-2 border-red-100 p-6 overflow-y-auto space-y-6 text-ink">
             {/* Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-black">
+            <div className="flex items-center justify-between pb-4 border-b border-red-100">
               <div>
-                <h3 className="text-xl font-black text-black uppercase tracking-tight">{studentAnalysis.studentName}</h3>
+                <h3 className="text-xl font-black text-ink uppercase tracking-tight">{studentAnalysis.studentName}</h3>
                 <p className="text-xs font-mono text-neutral-600">Roll No: {studentAnalysis.rollNo} | Exam: {studentAnalysis.examTitle}</p>
               </div>
               <div className="flex items-center space-x-2">
@@ -649,36 +656,36 @@ export default function ResultsView() {
                 >
                   Download PDF
                 </a>
-                <button onClick={() => setSelectedStudentId(null)} className="btn-ghost btn-sm text-lg px-2">✕</button>
+                <button onClick={() => setSelectedStudentId(null)} aria-label="Close report" className="btn-ghost btn-sm text-lg px-2.5">✕</button>
               </div>
             </div>
 
             {/* Score Summary Box */}
-            <div className="bg-neutral-50 p-4 rounded border border-black grid grid-cols-4 gap-2 text-center">
-              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Assignment</span><p className="text-base font-bold text-black">{studentAnalysis.assignmentMax > 0 ? `${studentAnalysis.assignmentMarks} / ${studentAnalysis.assignmentMax}` : 'N/A'}</p></div>
-              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Scaled Exam</span><p className="text-base font-bold text-black">{studentAnalysis.examScaled.toFixed(2)} / {studentAnalysis.examMax}</p></div>
-              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Total Score</span><p className="text-2xl font-black text-black">{studentAnalysis.total.toFixed(2)}</p></div>
-              <div><span className="text-[11px] text-neutral-500 uppercase font-bold">Grade & Status</span><p className="text-xs font-bold text-black uppercase mt-1">{studentAnalysis.passed ? '✓ PASSED' : '✕ FAILED'}</p><p className="text-[11px] text-neutral-600 font-semibold">{studentAnalysis.gradeLabel}</p></div>
+            <div className="bg-neutral-50 p-4 rounded border border-red-100 grid grid-cols-4 gap-2 text-center">
+              <div><span className="text-xs text-neutral-500 uppercase font-bold">Assignment</span><p className="text-base font-bold text-ink">{studentAnalysis.assignmentMax > 0 ? `${studentAnalysis.assignmentMarks} / ${studentAnalysis.assignmentMax}` : 'N/A'}</p></div>
+              <div><span className="text-xs text-neutral-500 uppercase font-bold">Scaled Exam</span><p className="text-base font-bold text-ink">{studentAnalysis.examScaled.toFixed(2)} / {studentAnalysis.examMax}</p></div>
+              <div><span className="text-xs text-neutral-500 uppercase font-bold">Total Score</span><p className="text-2xl font-black text-ink">{studentAnalysis.total.toFixed(2)}</p></div>
+              <div><span className="text-xs text-neutral-500 uppercase font-bold">Grade & Status</span><p className="text-xs font-bold text-ink uppercase mt-1">{studentAnalysis.passed ? '✓ PASSED' : '✕ FAILED'}</p><p className="text-xs text-neutral-600 font-semibold">{studentAnalysis.gradeLabel}</p></div>
             </div>
 
             {/* Safe Browser & Security Violations Audit Bar */}
             <div className="bg-[#fcfafa] p-3 rounded-lg border border-red-100 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center space-x-2">
-                <span className="font-semibold text-[#2a2424] uppercase tracking-wide">Safe Browser Mode:</span>
-                <span className={`px-2 py-0.5 rounded-full font-semibold text-[11px] border ${
+                <span className="font-semibold text-[#2a2424] uppercase tracking-wide">Screen Lock:</span>
+                <span className={`px-2 py-0.5 rounded-full font-semibold text-xs border ${
                   studentAnalysis.attemptMeta?.isSafeBrowser
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : 'bg-neutral-100 text-neutral-600 border-neutral-200'
                 }`}>
-                  {studentAnalysis.attemptMeta?.isSafeBrowser ? 'Active & Enforced' : 'Standard'}
+                  {studentAnalysis.attemptMeta?.isSafeBrowser ? 'On' : 'Off'}
                 </span>
               </div>
               <div className="flex items-center space-x-4 text-xs font-medium text-neutral-600">
                 <span>
-                  Tab Switches: <strong className="text-[#2a2424]">{studentAnalysis.attemptMeta?.tabSwitches || 0}</strong>
+                  Left Window: <strong className="text-[#2a2424]">{studentAnalysis.attemptMeta?.tabSwitches || 0}</strong>
                 </span>
                 <span>
-                  Total Violations: <strong className={((studentAnalysis.attemptMeta?.securityViolations || 0) + (studentAnalysis.attemptMeta?.tabSwitches || 0)) > 0 ? "text-red-600 font-bold" : "text-[#2a2424]"}>
+                  Total Alerts: <strong className={((studentAnalysis.attemptMeta?.securityViolations || 0) + (studentAnalysis.attemptMeta?.tabSwitches || 0)) > 0 ? "text-red-600 font-bold" : "text-[#2a2424]"}>
                     {(studentAnalysis.attemptMeta?.securityViolations || 0) + (studentAnalysis.attemptMeta?.tabSwitches || 0)}
                   </strong>
                 </span>
@@ -701,12 +708,12 @@ export default function ResultsView() {
                     <div key={i} className="p-3 bg-emerald-50/70 text-[#2a2424] rounded-lg border border-emerald-200 flex items-center justify-between">
                       <div>
                         <p className="font-semibold text-xs uppercase text-emerald-900">{g.topic}</p>
-                        {g.subtopic && <p className="text-[11px] text-emerald-700">{g.subtopic}</p>}
-                        <p className="text-[10px] text-emerald-700/80 mt-1">{g.correct} of {g.total} correct</p>
+                        {g.subtopic && <p className="text-xs text-emerald-700">{g.subtopic}</p>}
+                        <p className="text-xs text-emerald-700/80 mt-1">{g.correct} of {g.total} correct</p>
                       </div>
                       <div className="text-right">
                         <span className="text-lg font-bold text-emerald-800">{g.pct.toFixed(0)}%</span>
-                        <span className="block text-[10px] text-emerald-700 font-semibold uppercase">Strong</span>
+                        <span className="block text-xs text-emerald-700 font-semibold uppercase">Strong</span>
                       </div>
                     </div>
                   ))}
@@ -742,13 +749,13 @@ export default function ResultsView() {
                       <div className="space-y-0.5">
                         <p className="font-semibold text-xs uppercase text-[#2a2424]">{l.topic}{l.subtopic ? ` · ${l.subtopic}` : ''}</p>
                         <p className="text-xs text-neutral-500">{l.recommendation}</p>
-                        <p className="text-[10px] text-neutral-400">{l.correct} of {l.total} questions answered correctly</p>
+                        <p className="text-xs text-neutral-600">{l.correct} of {l.total} questions answered correctly</p>
                       </div>
                       <div className="text-right pl-4">
                         <span className={`text-base font-bold ${l.pct < 50 ? 'text-brand-700' : 'text-neutral-700'}`}>
                           {l.pct.toFixed(0)}%
                         </span>
-                        <span className="block text-[10px] uppercase font-semibold text-neutral-500">
+                        <span className="block text-xs uppercase font-semibold text-neutral-500">
                           {l.pct < 50 ? 'Critical' : 'Moderate'}
                         </span>
                       </div>
@@ -764,10 +771,10 @@ export default function ResultsView() {
 
             {/* 3. Comprehensive Topic Breakdown Table */}
             <div className="space-y-3">
-              <h4 className="font-bold text-black text-sm uppercase">Full Topic-by-Topic Sub-Analytics</h4>
-              <div className="border border-black rounded overflow-hidden">
+              <h4 className="font-bold text-ink text-sm uppercase">Full Topic-by-Topic Sub-Analytics</h4>
+              <div className="border border-red-100 rounded overflow-hidden">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-neutral-100 font-bold border-b border-black uppercase">
+                  <thead className="bg-neutral-100 font-bold border-b border-red-100 uppercase">
                     <tr>
                       <th className="p-2">Topic</th>
                       <th className="p-2">Subtopic</th>
@@ -776,20 +783,20 @@ export default function ResultsView() {
                       <th className="p-2 text-right">Mastery Level</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y border-b border-black">
+                  <tbody className="divide-y border-b border-red-100">
                     {studentAnalysis.topicScores?.map((ts: any, i: number) => (
                       <tr key={i} className="hover:bg-neutral-50">
-                        <td className="p-2 font-bold text-black">{ts.topic}</td>
+                        <td className="p-2 font-bold text-ink">{ts.topic}</td>
                         <td className="p-2 text-neutral-600">{ts.subtopic || '—'}</td>
                         <td className="p-2 text-center font-mono">{ts.correct} / {ts.total}</td>
                         <td className="p-2 text-center font-mono font-bold">{ts.pct.toFixed(0)}%</td>
                         <td className="p-2 text-right">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border border-black ${
+                          <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase border border-red-100 ${
                             ts.level === 'strong'
-                              ? 'bg-black text-white'
+                              ? 'bg-brand-600 text-white'
                               : ts.level === 'weak'
-                              ? 'bg-neutral-100 text-black'
-                              : 'bg-neutral-200 text-black'
+                              ? 'bg-neutral-100 text-ink'
+                              : 'bg-neutral-200 text-ink'
                           }`}>
                             {ts.level}
                           </span>
@@ -803,8 +810,8 @@ export default function ResultsView() {
 
             {/* 4. Complete Individual Question Review */}
             <div className="space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-black pb-2">
-                <h4 className="font-bold text-black text-sm uppercase">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-red-100 pb-2">
+                <h4 className="font-bold text-ink text-sm uppercase">
                   Individual Question Review ({studentAnalysis.allQuestions?.length || studentAnalysis.wrongQuestions?.length || 0})
                 </h4>
                 <div className="flex items-center space-x-1.5 text-xs">
@@ -842,19 +849,19 @@ export default function ResultsView() {
                   const isAnswered = q.studentAnswer !== null;
 
                   return (
-                    <div key={q.questionId || i} className="p-4 bg-neutral-50 rounded border border-black space-y-2.5 text-xs">
+                    <div key={q.questionId || i} className="p-4 bg-neutral-50 rounded border border-red-100 space-y-2.5 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="font-bold text-black uppercase">
+                        <span className="font-bold text-ink uppercase">
                           Q{q.index || i + 1}. Topic: {q.topic} {q.subtopic ? `(${q.subtopic})` : ''}
                         </span>
                         <div className="flex items-center space-x-2">
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border border-black ${
+                            className={`px-2 py-0.5 rounded text-xs font-bold uppercase border border-red-100 ${
                               !isAnswered
                                 ? 'bg-neutral-200 text-neutral-700'
                                 : q.isCorrect
-                                ? 'bg-black text-white'
-                                : 'bg-neutral-100 text-black'
+                                ? 'bg-brand-600 text-white'
+                                : 'bg-neutral-100 text-ink'
                             }`}
                           >
                             {!isAnswered ? '⚪ Unanswered' : q.isCorrect ? '✓ Correct (+1)' : '✕ Incorrect (0)'}
@@ -865,7 +872,7 @@ export default function ResultsView() {
                       <p className="text-neutral-900 leading-relaxed font-medium">{q.bodyMd}</p>
 
                       {q.codeSnippet && (
-                        <pre className="p-2.5 bg-white rounded border border-neutral-300 font-mono text-[11px] overflow-x-auto text-black">
+                        <pre className="p-2.5 bg-white rounded border border-neutral-300 font-mono text-xs overflow-x-auto text-ink">
                           {q.codeSnippet}
                         </pre>
                       )}
@@ -873,12 +880,12 @@ export default function ResultsView() {
                       {/* Non-MCQ Answer Box (Speaking transcript / Typing text) OR 4 Options Grid */}
                       {(!q.options || q.options.length === 0) ? (
                         <div className="p-3 bg-white rounded border border-neutral-300 space-y-1.5">
-                          <div className="text-[11px] font-bold uppercase text-neutral-500">Student Response:</div>
+                          <div className="text-xs font-bold uppercase text-neutral-500">Student Response:</div>
                           <div className="text-xs text-[#2a2424] whitespace-pre-wrap">
-                            {q.studentAnswer?.trim() ? q.studentAnswer : <span className="italic text-neutral-400">Not answered</span>}
+                            {q.studentAnswer?.trim() ? q.studentAnswer : <span className="italic text-neutral-600">Not answered</span>}
                           </div>
                           {q.marksAwarded != null && (
-                            <div className="text-[11px] font-mono font-semibold text-brand-700">
+                            <div className="text-xs font-mono font-semibold text-brand-700">
                               Marks awarded: {q.marksAwarded}
                             </div>
                           )}
@@ -891,19 +898,19 @@ export default function ResultsView() {
 
                           let optBorder = 'border-neutral-200 bg-white text-neutral-800';
                           if (isSelected && isCorrect) {
-                            optBorder = 'border-black bg-neutral-900 text-white font-bold';
+                            optBorder = 'border-red-100 bg-neutral-900 text-white font-bold';
                           } else if (isSelected && !isCorrect) {
-                            optBorder = 'border-black bg-neutral-200 text-black font-semibold';
+                            optBorder = 'border-red-100 bg-neutral-200 text-ink font-semibold';
                           } else if (isCorrect) {
-                            optBorder = 'border-black bg-neutral-100 text-black font-bold';
+                            optBorder = 'border-red-100 bg-neutral-100 text-ink font-bold';
                           }
 
                           return (
-                            <div key={opt.key} className={`p-2 rounded border text-[11px] ${optBorder}`}>
+                            <div key={opt.key} className={`p-2 rounded border text-xs ${optBorder}`}>
                               <span className="font-bold mr-1.5 uppercase">[{opt.key.toUpperCase()}]</span>
                               <span>{opt.text}</span>
-                              {isSelected && <span className="ml-1 text-[10px] uppercase font-black">(Student Pick)</span>}
-                              {isCorrect && <span className="ml-1 text-[10px] uppercase font-black">✓ Correct</span>}
+                              {isSelected && <span className="ml-1 text-xs uppercase font-black">(Student Pick)</span>}
+                              {isCorrect && <span className="ml-1 text-xs uppercase font-black">✓ Correct</span>}
                             </div>
                           );
                         })}
@@ -927,10 +934,10 @@ export default function ResultsView() {
       {/* Scoring Config Modal */}
       {showScoringModal && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
-          <form onSubmit={handleUpdateScoring} className="bg-white rounded max-w-sm w-full p-6 space-y-4 border-2 border-black">
-            <h3 className="text-lg font-bold text-black uppercase">Update Scoring Configuration</h3>
+          <form onSubmit={handleUpdateScoring} className="bg-white rounded max-w-sm w-full p-6 space-y-4 border-2 border-red-100">
+            <h3 className="text-lg font-bold text-ink uppercase">Update Scoring Configuration</h3>
             <div>
-              <label className="block text-xs font-bold uppercase text-black mb-1">Assignment Marks (out of 25)</label>
+              <label className="block text-xs font-bold uppercase text-ink mb-1">Assignment Marks (out of 25)</label>
               <input
                 type="number"
                 min={0}
@@ -938,9 +945,9 @@ export default function ResultsView() {
                 required
                 value={assignmentMarksInput}
                 onChange={e => setAssignmentMarksInput(Number(e.target.value))}
-                className="w-full px-3 py-2 border border-black rounded text-sm text-black"
+                className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink"
               />
-              <p className="text-xs text-neutral-600 mt-1">Updates optional assignment marks and immediately recomputes all grades.</p>
+              <p className="text-xs text-neutral-600 mt-1">Updates optional assignment marks and updates all grades right away.</p>
             </div>
             <div className="flex justify-end space-x-2 pt-3 border-t border-red-100">
               <button type="button" onClick={() => setShowScoringModal(false)} className="btn-secondary btn-sm">Cancel</button>

@@ -109,20 +109,20 @@ export default function TypingPanel({ attemptId, qid, referenceText }: TypingPan
         onKeyDown={handleKeyDown}
         onPaste={e => e.preventDefault()}
         rows={6}
-        placeholder="Type the passage above accurately..."
+        placeholder="Type the passage shown above..."
         className="w-full p-3 rounded-xl border border-red-200 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 font-mono text-sm text-[#2a2424]"
       />
       <div className="flex items-center justify-between gap-3">
         <div className="text-xs text-neutral-500 space-x-3">
-          <span>Chars: {typedText.length} / {referenceText.length}</span>
+          <span>Characters: {typedText.length} / {referenceText.length}</span>
           <span>Backspaces: {backspaceCount}</span>
           {result && (
             <span className="font-semibold text-emerald-700">
-              Saved · {result.wpm} WPM · {result.accuracyPct}% accuracy
+              Saved · {result.wpm} words/min · {result.accuracyPct}% accurate
             </span>
           )}
           {status === 'error' && (
-            <span className="font-semibold text-red-700">Save failed — retry</span>
+            <span className="font-semibold text-red-700">Could not save — please try again</span>
           )}
         </div>
         <button
@@ -131,7 +131,7 @@ export default function TypingPanel({ attemptId, qid, referenceText }: TypingPan
           disabled={status === 'saving' || !typedText.trim()}
           className="btn-primary btn-sm"
         >
-          {status === 'saving' ? 'Saving...' : 'Save Typing Answer'}
+          {status === 'saving' ? 'Saving...' : 'Save Answer'}
         </button>
       </div>
     </div>

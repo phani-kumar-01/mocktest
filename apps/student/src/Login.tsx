@@ -21,9 +21,9 @@ export default function StudentLogin({ onSuccess }: LoginProps) {
       onSuccess();
     } catch (err: any) {
       if (err instanceof ApiError) {
-        setError(err.message || 'Login failed');
+        setError(err.message || 'Could not sign in. Please check your details.');
       } else {
-        setError('Network error. Check connection to server.');
+        setError('Could not connect. Please check your internet and try again.');
       }
     } finally {
       setLoading(false);
@@ -33,56 +33,55 @@ export default function StudentLogin({ onSuccess }: LoginProps) {
   return (
     <div className="min-h-screen bg-[#fcfafa] text-[#2a2424] flex flex-col justify-center items-center px-6">
       <div className="max-w-sm w-full bg-white border border-red-100 rounded-xl p-8 space-y-8">
-        {/* Minimal eyebrow + headline */}
-        <div className="text-center space-y-2.5">
+        {/* Headline */}
+        <div className="text-center space-y-2">
           <div className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-red-50 text-red-700 border border-red-100 font-bold text-sm">
             E
           </div>
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-red-700">
-            Student Examination Portal
-          </p>
           <h1 className="text-2xl font-semibold tracking-tight text-[#2a2424]">
             Elite Mock Test
           </h1>
-          <p className="text-sm text-neutral-500 leading-relaxed">
-            Sign in with your roll number to enter your scheduled exam.
+          <p className="text-sm text-neutral-600 leading-relaxed">
+            Student sign-in — enter your roll number to start your test.
           </p>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {error && (
-            <div className="border-l-2 border-red-400 bg-red-50 text-red-800 px-3.5 py-2.5 text-sm rounded-r">
+            <div role="alert" className="border border-red-200 bg-red-50 text-red-800 px-3.5 py-2.5 text-sm rounded-lg">
               {error}
             </div>
           )}
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-600">
+            <label htmlFor="student-roll-no" className="block text-xs font-medium uppercase tracking-[0.08em] text-neutral-700">
               Roll Number
             </label>
             <input
+              id="student-roll-no"
               type="text"
               required
               autoComplete="username"
               value={rollNo}
               onChange={(e) => setRollNo(e.target.value)}
               placeholder="e.g. 22CS101"
-              className="w-full px-3.5 py-2.5 border border-red-100 focus:border-red-300 focus:ring-2 focus:ring-red-50 rounded-lg text-sm font-mono text-[#2a2424] bg-white transition-colors focus:outline-none"
+              className="w-full px-3.5 py-2.5 border border-red-100 focus:border-red-300 focus:ring-2 focus:ring-red-100 rounded-lg text-sm font-mono text-[#2a2424] bg-white transition-colors focus:outline-none"
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-600">
+            <label htmlFor="student-password" className="block text-xs font-medium uppercase tracking-[0.08em] text-neutral-700">
               Password
             </label>
             <input
+              id="student-password"
               type="password"
               required
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Default is your roll number"
-              className="w-full px-3.5 py-2.5 border border-red-100 focus:border-red-300 focus:ring-2 focus:ring-red-50 rounded-lg text-sm text-[#2a2424] bg-white transition-colors focus:outline-none"
+              placeholder="Same as your roll number by default"
+              className="w-full px-3.5 py-2.5 border border-red-100 focus:border-red-300 focus:ring-2 focus:ring-red-100 rounded-lg text-sm text-[#2a2424] bg-white transition-colors focus:outline-none"
             />
           </div>
 
@@ -94,8 +93,8 @@ export default function StudentLogin({ onSuccess }: LoginProps) {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
 
-          <p className="text-xs text-center text-neutral-400 pt-1">
-            Default password matches your roll number unless updated.
+          <p className="text-xs text-center text-neutral-600 pt-1">
+            Unless your teacher changed it, your password is your roll number.
           </p>
         </form>
       </div>

@@ -31,10 +31,13 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
     tickTimer,
     flushQueue,
     submitExam,
-    logTabEvent
+    logTabEvent,
+    warningMessage,
+    dismissWarning
   } = useStudentExamStore();
 
   const [showSubmitModal, setShowSubmitModal] = useState(false);
+  const [showMobilePalette, setShowMobilePalette] = useState(false);
 
   // 1-second interval for authoritative countdown timer
   useEffect(() => {
@@ -103,17 +106,25 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
   const isLowTime = remainingSeconds < 300;
 
   return (
-    <div className="h-screen flex flex-col bg-neutral-100 overflow-hidden text-black">
+    <div className="h-screen flex flex-col bg-neutral-100 overflow-hidden text-ink">
       {/* Top Navbar */}
-      <header className="bg-white border-b border-red-100 px-6 py-3 flex items-center justify-between z-10">
-        <div className="flex items-center space-x-3 min-w-0">
-          <span className="font-bold text-[#2a2424] text-base truncate max-w-md">{examTitle}</span>
+      <header className="bg-white border-b border-red-100 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 z-10">
+        <div className="flex items-center space-x-2.5 min-w-0">
+          <span className="font-bold text-[#2a2424] text-sm sm:text-base truncate max-w-[180px] sm:max-w-md">{examTitle}</span>
           <span className="text-xs bg-brand-50 text-brand-700 px-2.5 py-1 rounded-full font-semibold border border-red-100 shrink-0">
             Q {currentIndex + 1} / {questions.length}
           </span>
+          <button
+            type="button"
+            onClick={() => setShowMobilePalette(true)}
+            className="md:hidden btn-secondary btn-sm"
+            aria-label="Open question list"
+          >
+            Questions
+          </button>
         </div>
 
-        <div className="flex items-center space-x-5">
+        <div className="flex items-center space-x-3 sm:space-x-5">
           <div className="flex items-center space-x-2 text-xs">
             {saveStatus === 'saved' && (
               <span className="text-emerald-700 font-semibold flex items-center">
@@ -130,7 +141,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
             {saveStatus === 'offline' && (
               <span className="text-amber-700 font-semibold flex items-center">
                 <span className="w-2 h-2 bg-amber-500 rounded-full mr-1.5"></span>
-                Offline (saved locally)
+                No internet (saved on device)
               </span>
             )}
           </div>
@@ -147,10 +158,27 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
           </div>
 
           <button onClick={() => setShowSubmitModal(true)} className="btn-primary btn-md">
-            Submit Exam
+            Finish Test
           </button>
         </div>
       </header>
+
+      {/* Tab-leave reminder banner (P0 fix: was stored in state but never rendered) */}
+      {warningMessage && (
+        <div
+          role="alert"
+          className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm font-medium z-20"
+        >
+          <span>{warningMessage}</span>
+          <button
+            type="button"
+            onClick={dismissWarning}
+            className="btn-secondary btn-sm shrink-0"
+          >
+            Got it
+          </button>
+        </div>
+      )}
 
       {/* Main Body */}
       <div className="flex-1 flex overflow-hidden">
@@ -162,27 +190,27 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
                 <div className="flex items-center space-x-2">
                   <span className="font-bold text-[#2a2424] text-sm">Question {currentIndex + 1}</span>
                   {currentQ.type && currentQ.type !== 'mcq' && (
-                    <span className="bg-brand-50 text-brand-700 border border-red-100 text-[11px] font-semibold px-2 py-0.5 rounded-full uppercase">
+                    <span className="bg-brand-50 text-brand-700 border border-red-100 text-xs font-semibold px-2 py-0.5 rounded-full uppercase">
                       {currentQ.type}
                     </span>
                   )}
                   {currentQ.concept && (
-                    <span className="text-[11px] bg-neutral-100 text-neutral-700 border border-neutral-200 font-medium px-2 py-0.5 rounded-full truncate max-w-xs">
+                    <span className="text-xs bg-neutral-100 text-neutral-700 border border-neutral-200 font-medium px-2 py-0.5 rounded-full truncate max-w-xs">
                       {currentQ.concept}
                     </span>
                   )}
                 </div>
                 {isCurrentMarked && (
                   <span className="text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-300 px-2.5 py-0.5 rounded-full">
-                    Flagged
+                    Marked
                   </span>
                 )}
               </div>
 
               {currentQ.paragraph && (
                 <div className="mb-4 p-4 rounded-lg bg-[#fcfafa] border border-red-100 text-sm leading-relaxed text-[#2a2424]">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500 mb-1">
-                    Context
+                  <div className="text-xs font-bold uppercase tracking-wider text-neutral-500 mb-1">
+                    Passage
                   </div>
                   <div className="prose max-w-none text-sm leading-normal">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>{currentQ.paragraph}</ReactMarkdown>
@@ -269,7 +297,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
               onClick={() => toggleMarked(currentQ.qid)}
               className={isCurrentMarked ? 'btn-soft btn-md border-brand-500 font-semibold' : 'btn-secondary btn-md'}
             >
-              {isCurrentMarked ? 'Remove Flag' : 'Flag for Review'}
+                {isCurrentMarked ? 'Unmark' : 'Mark to Check Later'}
             </button>
 
             <div className="flex items-center space-x-2.5">
@@ -282,7 +310,7 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
                 </button>
               ) : (
                 <button onClick={nextQuestion} className="btn-primary btn-md">
-                  Save &amp; Next
+                  Next Question
                 </button>
               )}
             </div>
@@ -293,6 +321,37 @@ export default function StudentExam({ examTitle, onFinished }: ExamProps) {
           <QuestionPalette />
         </div>
       </div>
+
+      {/* Mobile Question Palette Drawer */}
+      {showMobilePalette && (
+        <div
+          className="fixed inset-0 z-50 md:hidden bg-neutral-900/45 flex justify-end"
+          onClick={() => setShowMobilePalette(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Question list"
+            className="relative bg-white h-full max-w-[90vw] shadow-xl flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-red-100">
+              <span className="text-sm font-semibold text-[#2a2424]">Jump to Question</span>
+              <button
+                type="button"
+                onClick={() => setShowMobilePalette(false)}
+                aria-label="Close question list"
+                className="btn-ghost btn-sm text-base px-2.5"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto" onClick={() => setShowMobilePalette(false)}>
+              <QuestionPalette />
+            </div>
+          </div>
+        </div>
+      )}
 
       <SubmitModal
         isOpen={showSubmitModal}

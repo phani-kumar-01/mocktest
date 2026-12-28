@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api, apiUrl } from '../lib/api.js';
+import { useFeedback } from '../components/Feedback.js';
 
 interface ReviewItem {
   id: string;
@@ -47,6 +48,7 @@ interface ReviewItem {
 const stripMdBold = (s: string) => s.replace(/\*\*(.*?)\*\*/g, '$1');
 
 export default function SpeakingReviewView() {
+  const { confirm } = useFeedback();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedExamId, setSelectedExamId] = useState<string>(() => searchParams.get('examId') || '');
@@ -63,7 +65,8 @@ export default function SpeakingReviewView() {
   const { data: scorerHealth, refetch: refetchScorerHealth, isFetching: checkingScorer } = useQuery({
     queryKey: ['adminScorerHealth'],
     queryFn: () => api.get('/admin/scorer/health'),
-    refetchInterval: 10000
+    refetchInterval: 10000,
+    refetchIntervalInBackground: false
   });
 
   const { data: exams = [] } = useQuery({
@@ -95,7 +98,7 @@ export default function SpeakingReviewView() {
   const startScoring = useMutation({
     mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/start-scoring`),
     onSuccess: () => {
-      setFeedback({ type: 'ok', msg: 'Scoring started! Service 2 is processing spoken answers in the background.' });
+      setFeedback({ type: 'ok', msg: 'Auto-grading started! Draft scores will appear here shortly.' });
       queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
     },
@@ -121,18 +124,18 @@ export default function SpeakingReviewView() {
   const batchJudgeMutation = useMutation({
     mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/batch-judge`),
     onSuccess: (res: any) => {
-      setFeedback({ type: 'ok', msg: `Bulk LLM Judge graded ${res?.judgedCount ?? 0} answer(s) using anonymous A0542-style codes.` });
+      setFeedback({ type: 'ok', msg: `Auto-review graded ${res?.judgedCount ?? 0} answer(s) blindly for fairness.` });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
     },
     onError: (err: any) => {
-      setFeedback({ type: 'err', msg: err?.message || 'Bulk LLM Judge unavailable' });
+      setFeedback({ type: 'err', msg: err?.message || 'Auto-review is not available right now.' });
     }
   });
 
   const deleteAudioMutation = useMutation({
     mutationFn: () => api.delete(`/admin/exams/${activeExamId}/speaking/audio`),
     onSuccess: (res: any) => {
-      setFeedback({ type: 'ok', msg: `Deleted ${res?.deletedCount ?? 0} audio backup(s) to free storage.` });
+      setFeedback({ type: 'ok', msg: `Removed ${res?.deletedCount ?? 0} audio recording(s) to free up space.` });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
     },
     onError: (err: any) => {
@@ -143,7 +146,7 @@ export default function SpeakingReviewView() {
   const retryFailedMutation = useMutation({
     mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/retry-failed`),
     onSuccess: (res: any) => {
-      setFeedback({ type: 'ok', msg: `Re-queued ${res?.retriedCount ?? 0} failed answer(s) for scoring.` });
+      setFeedback({ type: 'ok', msg: `Trying again for ${res?.retriedCount ?? 0} answer(s).` });
       queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
     },
@@ -224,7 +227,8 @@ export default function SpeakingReviewView() {
 
   const handleBulkApproveClean = async () => {
     if (cleanReviewables.length === 0) return;
-    if (!confirm(`Confirm suggested scores for ${cleanReviewables.length} unflagged answer(s)?`)) return;
+    const confirmed = await confirm(`Confirm suggested scores for ${cleanReviewables.length} unflagged answer(s)?`, { title: 'Approve clean answers', confirmLabel: 'Approve All' });
+    if (!confirmed) return;
     setBulkApproving(true);
     let ok = 0;
     try {
@@ -288,7 +292,7 @@ export default function SpeakingReviewView() {
               type="button"
               onClick={() => refetchScorerHealth()}
               disabled={checkingScorer}
-              title="Click to check / wake Service 2"
+              title="Click to check auto-grading status"
               className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full border border-red-100 bg-white text-xs font-medium text-[#2a2424]"
             >
               <span className={`w-2.5 h-2.5 rounded-full ${
@@ -300,15 +304,15 @@ export default function SpeakingReviewView() {
               }`}></span>
               <span>
                 {scorerHealth?.status === 'online'
-                  ? `Service 2 Online${scorerHealth.memoryMb ? ` (${scorerHealth.memoryMb.rss} MB)` : ''}`
+                  ? 'Auto-Grading: Ready'
                   : scorerHealth?.status === 'sleeping'
-                  ? 'Service 2 Sleeping'
-                  : 'Local Mode'}
+                  ? 'Auto-Grading: Standby'
+                  : 'Auto-Grading: Off'}
               </span>
             </button>
           </div>
           <p className="text-sm text-neutral-500">
-            Click any student row to open their full speaking review overlay (Q1, Q2, Q3...).
+            Click any student to listen to their speaking answers and confirm their scores.
           </p>
         </div>
 
@@ -367,7 +371,7 @@ export default function SpeakingReviewView() {
             <div className="flex flex-wrap items-center gap-2">
               {calibration?.reviewedPairs > 0 && (
                 <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-100 font-medium">
-                  Model agreement: {calibration.exactMatchPct}% (avg Δ {calibration.avgAbsDelta})
+                  Auto-grade match: {calibration.exactMatchPct}% (avg diff {calibration.avgAbsDelta})
                 </span>
               )}
               {cleanReviewables.length > 0 && (
@@ -381,20 +385,21 @@ export default function SpeakingReviewView() {
                 </button>
               )}
               <button type="button" onClick={() => batchJudgeMutation.mutate()} disabled={batchJudgeMutation.isPending} className="btn-soft btn-sm">
-                {batchJudgeMutation.isPending ? 'Judging...' : 'Bulk LLM Judge'}
+                {batchJudgeMutation.isPending ? 'Reviewing...' : 'Auto-Review Answers'}
               </button>
-              <button type="button" onClick={exportCsv} className="btn-secondary btn-sm">Export CSV</button>
+              <button type="button" onClick={exportCsv} className="btn-secondary btn-sm">Download CSV</button>
               <button
                 type="button"
-                onClick={() => {
-                  if (confirm('Delete all stored speaking audio backups for this exam to free Neon storage? Transcripts and scores are kept.')) {
+                onClick={async () => {
+                  const ok = await confirm('Delete all saved audio recordings for this test to free up space? Written answers and scores will be kept.', { title: 'Delete audio recordings', confirmLabel: 'Delete Audio', danger: true });
+                  if (ok) {
                     deleteAudioMutation.mutate();
                   }
                 }}
                 disabled={deleteAudioMutation.isPending}
                 className="btn-danger btn-sm"
               >
-                {deleteAudioMutation.isPending ? 'Deleting...' : 'Clean Audio'}
+                {deleteAudioMutation.isPending ? 'Deleting...' : 'Delete Audio Files'}
               </button>
             </div>
           </div>
@@ -469,27 +474,34 @@ export default function SpeakingReviewView() {
                 return (
                   <tr
                     key={g.studentId}
+                    tabIndex={0}
                     onClick={() => setSelectedStudentId(g.studentId)}
-                    className="hover:bg-red-50/40 cursor-pointer transition-colors"
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        setSelectedStudentId(g.studentId);
+                      }
+                    }}
+                    className="hover:bg-red-50/40 cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-200"
                   >
-                    <td className="py-3 px-4 font-mono text-xs text-neutral-400">{idx + 1}</td>
+                    <td className="py-3 px-4 font-mono text-xs text-neutral-600">{idx + 1}</td>
                     <td className="py-3 px-4 font-mono text-xs font-semibold text-[#2a2424]">{g.rollNo}</td>
                     <td className="py-3 px-4 font-medium text-[#2a2424]">{g.studentName}</td>
                     <td className="py-3 px-4 text-center font-mono text-xs">{g.finalCount} / {g.items.length}</td>
                     <td className="py-3 px-4 text-center">
                       {g.flaggedCount > 0 ? (
-                        <span className="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-amber-50 border border-amber-200 text-amber-800">
+                        <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-amber-50 border border-amber-200 text-amber-800">
                           {g.flaggedCount} flagged
                         </span>
                       ) : (
-                        <span className="text-xs text-neutral-400">—</span>
+                        <span className="text-xs text-neutral-600">—</span>
                       )}
                     </td>
                     <td className="py-3 px-4 text-center font-mono font-semibold text-[#2a2424]">
                       {g.earned.toFixed(1)} / {g.maxTotal}
                     </td>
                     <td className="py-3 px-4 text-center">
-                      <span className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border uppercase ${
+                      <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border uppercase ${
                         isDone
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                           : 'bg-brand-50 border-red-100 text-brand-700'
@@ -565,8 +577,9 @@ export default function SpeakingReviewView() {
                 </button>
                 <button
                   type="button"
+                  aria-label="Close review"
                   onClick={() => setSelectedStudentId(null)}
-                  className="btn-ghost btn-sm text-lg px-2"
+                  className="btn-ghost btn-sm text-lg px-2.5"
                 >
                   ✕
                 </button>
@@ -596,7 +609,7 @@ export default function SpeakingReviewView() {
                         <span className="text-xs font-semibold text-[#2a2424]">{item.topic} &bull; {item.questionType}</span>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border uppercase ${
+                        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border uppercase ${
                           item.status === 'final'
                             ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
                             : item.status === 'failed'
@@ -606,7 +619,7 @@ export default function SpeakingReviewView() {
                           {item.status}
                         </span>
                         {flags.map(f => (
-                          <span key={f} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
+                          <span key={f} className="text-xs font-medium px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
                             {f.replace(/_/g, ' ')}
                           </span>
                         ))}
@@ -617,11 +630,11 @@ export default function SpeakingReviewView() {
 
                     <div className="bg-[#fcfafa] border border-red-100 rounded-lg p-3 text-sm text-[#2a2424] whitespace-pre-wrap space-y-2">
                       <div>
-                        {item.transcript?.trim() ? item.transcript : <span className="italic text-neutral-400">Empty transcript — review audio manually</span>}
+                        {item.transcript?.trim() ? item.transcript : <span className="italic text-neutral-600">No text captured — please listen to the recording</span>}
                       </div>
                       {item.originalTranscript && item.editedTranscript && item.originalTranscript !== item.editedTranscript && (
                         <div className="pt-2 border-t border-red-100 text-xs text-neutral-500">
-                          <strong className="text-amber-800">Original STT:</strong> {item.originalTranscript}
+                          <strong className="text-amber-800">First voice capture:</strong> {item.originalTranscript}
                         </div>
                       )}
                     </div>
@@ -649,17 +662,17 @@ export default function SpeakingReviewView() {
                                 </span>
                               </div>
                               {match && (
-                                <div className="text-[11px] text-neutral-500">
-                                  {match.status} &bull; sim {match.similarity}
+                                <div className="text-xs text-neutral-500">
+                                  {match.status} &bull; match {match.similarity}
                                 </div>
                               )}
                               {Array.isArray(kp.alternatives) && kp.alternatives.length > 0 && (
                                 <div className="pt-1 mt-1 border-t border-red-100/70 space-y-0.5">
-                                  <span className="block text-[10px] font-semibold uppercase text-purple-700">
+                                  <span className="block text-xs font-semibold uppercase text-purple-700">
                                     Accepted Alternatives
                                   </span>
                                   {kp.alternatives.map((alt, ai) => (
-                                    <p key={ai} className="text-[11px] text-neutral-600 leading-snug">
+                                    <p key={ai} className="text-xs text-neutral-600 leading-snug">
                                       &bull; {alt}
                                     </p>
                                   ))}
@@ -690,7 +703,7 @@ export default function SpeakingReviewView() {
                             key={preset.label}
                             type="button"
                             onClick={() => setDraftScores(prev => ({ ...prev, [item.id]: String(preset.val) }))}
-                            className="px-2 py-1 text-xs rounded border border-red-200 bg-white hover:bg-red-50 font-medium"
+                            className="px-2.5 py-1.5 text-xs rounded-lg border border-red-200 bg-white hover:bg-red-50 font-medium"
                           >
                             {preset.label}
                           </button>

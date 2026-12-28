@@ -38,7 +38,7 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
       const res = await api.post(`/student/exams/${examId}/start`);
       onEnterExam(res.attemptId, title);
     } catch (err: any) {
-      setStartError(err.message || 'Failed to start exam');
+      setStartError(err.message || 'Could not start the test. Please try again.');
     } finally {
       setStarting(false);
     }
@@ -82,16 +82,16 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
             }}
           />
         ) : isLoading ? (
-          <div className="text-neutral-500 font-medium text-sm">Checking exam server status...</div>
+          <div className="text-neutral-500 font-medium text-sm">Checking for your test...</div>
         ) : homeState?.state === 'live' && homeState.exam ? (
           <div className="bg-white max-w-lg w-full rounded-xl border border-red-100 p-8 text-center space-y-6 shadow-sm">
             <div className="inline-flex px-3 py-1 bg-brand-50 rounded-full border border-red-100 text-brand-700">
-              <span className="text-xs font-semibold uppercase tracking-wider">● Exam is Live Now</span>
+              <span className="text-xs font-semibold uppercase tracking-wider">● Test is Open Now</span>
             </div>
 
             <div>
               <h2 className="text-2xl font-bold text-[#2a2424] tracking-tight">{homeState.exam.title}</h2>
-              <p className="text-neutral-500 text-sm mt-1">Duration: {homeState.exam.durationMinutes} minutes</p>
+              <p className="text-neutral-500 text-sm mt-1">Time allowed: {homeState.exam.durationMinutes} minutes</p>
             </div>
 
             {startError && (
@@ -106,12 +106,12 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
                 disabled={starting}
                 className="btn-primary btn-lg w-full"
               >
-                {starting ? 'Entering Exam...' : (homeState.attemptId ? 'Resume Exam' : "I'm Ready — Start Exam")}
+                {starting ? 'Opening Test...' : (homeState.attemptId ? 'Continue Test' : "I'm Ready — Start Test")}
               </button>
             ) : (
               <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-lg text-sm">
                 <p className="font-semibold">Entry Closed</p>
-                <p className="text-xs mt-1">{homeState.exam.reason || 'Late join cutoff has passed.'}</p>
+                <p className="text-xs mt-1">{homeState.exam.reason || 'The time to join this test has passed.'}</p>
               </div>
             )}
           </div>
@@ -120,24 +120,24 @@ export default function StudentHome({ user, onEnterExam, onLogout }: HomeProps) 
             <div className="w-12 h-12 bg-brand-50 text-brand-700 border border-red-100 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
               ✓
             </div>
-            <h2 className="text-xl font-bold text-[#2a2424]">Exam Submitted</h2>
+            <h2 className="text-xl font-bold text-[#2a2424]">Test Submitted</h2>
             <p className="text-neutral-500 text-sm">
-              Your exam has been submitted successfully. Your score and topic report will be emailed once results are published.
+              Great job! Your answers are turned in. Your score and report will be emailed to you once your teacher shares the results.
             </p>
-            <p className="text-xs text-neutral-400">Please wait for the next exam schedule.</p>
+            <p className="text-xs text-neutral-600">You can close this page or wait for the next test.</p>
           </div>
         ) : (
           <div className="bg-white max-w-md w-full rounded-xl border border-red-100 p-8 text-center space-y-4">
             <div className="w-12 h-12 bg-brand-50 text-brand-700 border border-red-100 rounded-full flex items-center justify-center mx-auto text-xl font-bold">
               ⏳
             </div>
-            <h2 className="text-xl font-bold text-[#2a2424]">No Exam Live Right Now</h2>
+            <h2 className="text-xl font-bold text-[#2a2424]">No Test Right Now</h2>
             <p className="text-neutral-500 text-sm">
-              When the administrator starts an exam, the start button will appear automatically on this screen.
+              As soon as your teacher starts the test, a Start button will show up here automatically.
             </p>
             <div className="flex items-center justify-center space-x-2 text-xs text-neutral-500">
               <span className="w-2 h-2 bg-brand-500 rounded-full animate-pulse"></span>
-              <span>Polling server every 10 seconds...</span>
+              <span>Waiting for your teacher to start...</span>
             </div>
           </div>
         )}

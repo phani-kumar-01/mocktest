@@ -46,7 +46,7 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setMicStatus('error');
-      setErrorMsg('Your browser does not support microphone access. Please use Google Chrome.');
+      setErrorMsg('Your browser cannot use the microphone. Please open this test in Google Chrome.');
       return;
     }
 
@@ -79,11 +79,11 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
     } catch (err: any) {
       setMicStatus('error');
       if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
-        setErrorMsg('Microphone permission was denied. Please allow microphone access in your browser address bar and click Retry.');
+        setErrorMsg('Microphone access is blocked. Click the lock icon next to the website address, allow the microphone, and click Try Again.');
       } else if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
-        setErrorMsg('No microphone detected. Please plug in your headset/microphone and click Retry.');
+        setErrorMsg('We could not find a microphone. Plug in your headset or mic and click Try Again.');
       } else {
-        setErrorMsg(err?.message || 'Unable to access microphone. Please check your device settings and retry.');
+        setErrorMsg('We could not turn on your microphone. Please check your sound settings and try again.');
       }
     }
   };
@@ -105,8 +105,8 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
       onTranscript: (finalText, interimText) => {
         setTestTranscript(`${finalText} ${interimText}`.trim());
       },
-      onError: (code) => {
-        setErrorMsg(`Speech recognition notice: ${code}`);
+      onError: () => {
+        setErrorMsg('We could not hear you clearly. Please check your mic and try speaking again.');
       }
     });
     speechCtrlRef.current = ctrl;
@@ -117,20 +117,20 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
   return (
     <div className="bg-white max-w-lg w-full rounded-xl border border-red-100 p-8 text-left space-y-5 shadow-sm">
       <div>
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-brand-700 bg-brand-50 border border-red-100 px-2.5 py-0.5 rounded-full">
-          Pre-Exam Check
+        <span className="text-xs font-semibold uppercase tracking-wider text-brand-700 bg-brand-50 border border-red-100 px-2.5 py-0.5 rounded-full">
+          Quick Check
         </span>
-        <h2 className="text-xl font-bold text-[#2a2424] mt-2">Microphone &amp; Speech Check</h2>
+        <h2 className="text-xl font-bold text-[#2a2424] mt-2">Test Your Microphone</h2>
         <p className="text-xs text-neutral-500 mt-1">
-          This exam includes speaking questions. Complete this check before entering fullscreen. No security warnings are counted during this step.
+          This test has speaking questions. Let&apos;s make sure your microphone works before you begin. Nothing counts against you during this check.
         </p>
       </div>
 
       {!speechSupported && (
         <div className="bg-red-50 border border-red-200 text-red-800 p-4 rounded-lg text-sm space-y-1">
-          <p className="font-semibold">Speech Recognition Not Supported</p>
+          <p className="font-semibold">Please Use Google Chrome</p>
           <p className="text-xs">
-            Your current browser does not support built-in speech recognition (`SpeechRecognition`). Please open this exam in Google Chrome (or a supported Chromium browser) before starting.
+            This browser cannot turn your voice into text for speaking questions. Please open this test in Google Chrome to continue.
           </p>
         </div>
       )}
@@ -143,12 +143,12 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
 
       <div className="space-y-3 bg-[#fcfafa] p-4 rounded-lg border border-red-100">
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-[#2a2424]">1. Microphone Level</span>
+          <span className="text-xs font-semibold text-[#2a2424]">1. Check Sound</span>
           {micStatus === 'ready' ? (
-            <span className="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Connected</span>
+            <span className="text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">Connected</span>
           ) : (
             <button type="button" onClick={requestMic} disabled={micStatus === 'requesting'} className="btn-secondary btn-sm">
-              {micStatus === 'requesting' ? 'Requesting...' : (micStatus === 'error' ? 'Retry Mic' : 'Enable Mic')}
+              {micStatus === 'requesting' ? 'Checking...' : (micStatus === 'error' ? 'Try Again' : 'Turn On Mic')}
             </button>
           )}
         </div>
@@ -172,9 +172,9 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
             {testingSpeech ? 'Stop Test' : 'Speak Test'}
           </button>
         </div>
-        <p className="text-[11px] text-neutral-500">Say: &ldquo;My microphone is working properly for this exam.&rdquo;</p>
+        <p className="text-xs text-neutral-500">Say: &ldquo;My microphone is working properly for this test.&rdquo;</p>
         <div className="min-h-[44px] bg-white border border-red-100 rounded p-2 text-xs text-[#2a2424]">
-          {testTranscript || <span className="text-neutral-400 italic">Your test transcript will appear here...</span>}
+          {testTranscript || <span className="text-neutral-600 italic">Your words will show up here when you speak...</span>}
         </div>
       </div>
 
@@ -198,7 +198,7 @@ export default function MicCheck({ onReady, onCancel }: MicCheckProps) {
           }}
           className="btn-primary btn-md"
         >
-          Continue to Exam
+          Continue to Test
         </button>
       </div>
     </div>

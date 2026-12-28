@@ -50,25 +50,25 @@ export default function DashboardView() {
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-red-100 pb-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold text-[#2a2424] tracking-tight">Exam Overview</h1>
+            <h1 className="text-2xl font-bold text-[#2a2424] tracking-tight">Test Overview</h1>
             {scorerHealth && (
               <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
                   scorerHealth.reachable || scorerHealth.status === 'ok'
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : 'bg-amber-50 text-amber-800 border-amber-200'
                 }`}
               >
-                Scorer: {scorerHealth.reachable || scorerHealth.status === 'ok' ? 'Online' : 'Standby'}
+                Auto-Grading: {scorerHealth.reachable || scorerHealth.status === 'ok' ? 'Ready' : 'Standby'}
               </span>
             )}
           </div>
-          <p className="text-neutral-500 text-sm mt-1">All analytics and live metrics scoped per exam</p>
+          <p className="text-neutral-500 text-sm mt-1">See live progress, scores, and reports for each test</p>
         </div>
 
         {exams.length > 0 && (
           <div className="flex items-center space-x-3">
-            <label className="text-xs font-medium text-neutral-600">Select Exam</label>
+            <label className="text-xs font-medium text-neutral-600">Select Test</label>
             <select
               value={selectedExamId}
               onChange={e => setSelectedExamId(e.target.value)}
@@ -98,16 +98,16 @@ export default function DashboardView() {
                 <span className={`text-xs font-semibold uppercase tracking-wider ${
                   selectedExam.status === 'live' ? 'text-red-100' : 'text-brand-700'
                 }`}>
-                  {selectedExam.status.toUpperCase()} EXAM
+                  {selectedExam.status.toUpperCase()} TEST
                   {selectedExam.subject ? ` • ${selectedExam.subject}` : ''}
                 </span>
               </div>
               <h2 className="text-2xl font-bold">{selectedExam.title}</h2>
               <p className={`text-xs ${selectedExam.status === 'live' ? 'text-red-100' : 'text-neutral-500'}`}>
-                {selectedExam.questionCount || 0} MCQs uploaded
+                {selectedExam.questionCount || 0} questions added
                 {selectedExam.sourceFilename ? ` (${selectedExam.sourceFilename})` : ''}
-                {' • '}Duration: {selectedExam.durationMinutes} mins
-                {' • '}Policy: {selectedExam.joinPolicy}
+                {' • '}Time: {selectedExam.durationMinutes} mins
+                {' • '}Timing: {selectedExam.joinPolicy === 'FIXED_END' ? 'Same End Time' : 'Full Time for Everyone'}
               </p>
             </div>
 
@@ -120,7 +120,7 @@ export default function DashboardView() {
                     : 'btn-secondary btn-md'
                 }
               >
-                Open Proctoring
+                Live Watch
               </button>
               <button
                 onClick={() => navigate(`/admin/speaking?examId=${selectedExam.id}`)}
@@ -140,7 +140,7 @@ export default function DashboardView() {
                     : 'btn-secondary btn-md'
                 }
               >
-                Mail
+                Email Reports
               </button>
               <button
                 onClick={() => navigate(`/admin/results?examId=${selectedExam.id}`)}
@@ -158,18 +158,18 @@ export default function DashboardView() {
           {/* Per-Exam Metric Strip (borderless oversized numerals + hairline dividers) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 border-y border-neutral-200 divide-y sm:divide-y-0 sm:divide-x divide-neutral-200">
             <div className="py-6 sm:pr-6 space-y-1.5">
-              <span className="text-[11px] font-medium uppercase text-neutral-500 tracking-[0.14em]">MCQ Questions</span>
-              <p className="text-4xl font-semibold tracking-tight tabular-nums text-black">{selectedExam.questionCount || 0}</p>
+              <span className="text-xs font-medium uppercase text-neutral-500 tracking-[0.14em]">Questions</span>
+              <p className="text-4xl font-semibold tracking-tight tabular-nums text-ink">{selectedExam.questionCount || 0}</p>
               <span className="block text-xs text-neutral-500">
                 {selectedExam.questionsPerStudent > 0 ? `${selectedExam.questionsPerStudent} per student` : 'All shown to students'}
               </span>
             </div>
 
             <div className="py-6 sm:px-6 space-y-1.5">
-              <span className="text-[11px] font-medium uppercase text-neutral-500 tracking-[0.14em]">Participation</span>
-              <p className="text-4xl font-semibold tracking-tight tabular-nums text-black">
+              <span className="text-xs font-medium uppercase text-neutral-500 tracking-[0.14em]">Participation</span>
+              <p className="text-4xl font-semibold tracking-tight tabular-nums text-ink">
                 {counts ? `${counts.inProgress + counts.submitted}` : '—'}
-                {counts ? <span className="text-xl font-normal text-neutral-400"> / {counts.eligible}</span> : null}
+                {counts ? <span className="text-xl font-normal text-neutral-600"> / {counts.eligible}</span> : null}
               </p>
               <span className="block text-xs text-neutral-500">
                 {counts ? `${counts.inProgress} live · ${counts.submitted} submitted` : 'Loading...'}
@@ -177,8 +177,8 @@ export default function DashboardView() {
             </div>
 
             <div className="py-6 sm:px-6 space-y-1.5">
-              <span className="text-[11px] font-medium uppercase text-neutral-500 tracking-[0.14em]">Pass Rate</span>
-              <p className="text-4xl font-semibold tracking-tight tabular-nums text-black">
+              <span className="text-xs font-medium uppercase text-neutral-500 tracking-[0.14em]">Pass Rate</span>
+              <p className="text-4xl font-semibold tracking-tight tabular-nums text-ink">
                 {summary && summary.totalAttempts > 0 ? `${summary.passRate}%` : '—'}
               </p>
               <span className="block text-xs text-neutral-500">
@@ -187,8 +187,8 @@ export default function DashboardView() {
             </div>
 
             <div className="py-6 sm:pl-6 space-y-1.5">
-              <span className="text-[11px] font-medium uppercase text-neutral-500 tracking-[0.14em]">Average Score</span>
-              <p className="text-4xl font-semibold tracking-tight tabular-nums text-black">
+              <span className="text-xs font-medium uppercase text-neutral-500 tracking-[0.14em]">Average Score</span>
+              <p className="text-4xl font-semibold tracking-tight tabular-nums text-ink">
                 {summary && summary.totalAttempts > 0 ? summary.avgTotal : '—'}
               </p>
               <span className="block text-xs text-neutral-500">
@@ -202,14 +202,14 @@ export default function DashboardView() {
       ) : (
         <div className="bg-white rounded-xl border border-red-100 p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h3 className="font-semibold text-[#2a2424] text-lg">No Exams Created Yet</h3>
-            <p className="text-xs text-neutral-500 mt-0.5">Create an exam and upload its MCQ Excel sheet to see live monitoring and analytics.</p>
+            <h3 className="font-semibold text-[#2a2424] text-lg">No Tests Created Yet</h3>
+            <p className="text-xs text-neutral-500 mt-0.5">Create a test and add your question sheet to start watching live progress and results.</p>
           </div>
           <button
             onClick={() => navigate('/admin/exams')}
             className="btn-primary btn-md"
           >
-            New Exam
+            New Test
           </button>
         </div>
       )}
@@ -217,26 +217,26 @@ export default function DashboardView() {
       {/* Exams Table */}
       <div className="bg-white rounded-xl border border-red-100 p-6 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-[#2a2424] text-base">Exams</h3>
+          <h3 className="font-semibold text-[#2a2424] text-base">All Tests</h3>
           <button
             onClick={() => navigate('/admin/exams')}
             className="btn-ghost btn-sm text-brand-700"
           >
-            Manage All Exams
+            Manage Tests
           </button>
         </div>
         {exams.length === 0 ? (
-          <p className="text-sm text-neutral-500">No exams yet.</p>
+          <p className="text-sm text-neutral-500">No tests yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm text-[#2a2424]">
               <thead className="bg-red-50/50 text-xs text-neutral-600 font-semibold border-b border-red-100">
                 <tr>
-                  <th className="py-2.5 px-3">Exam</th>
+                  <th className="py-2.5 px-3">Test</th>
                   <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3">MCQs</th>
-                  <th className="py-2.5 px-3">Duration</th>
-                  <th className="py-2.5 px-3">Join Policy</th>
+                  <th className="py-2.5 px-3">Questions</th>
+                  <th className="py-2.5 px-3">Time</th>
+                  <th className="py-2.5 px-3">Timing</th>
                   <th className="py-2.5 px-3 text-right">Actions</th>
                 </tr>
               </thead>
@@ -244,14 +244,21 @@ export default function DashboardView() {
                 {exams.map((e: any) => (
                   <tr
                     key={e.id}
+                    tabIndex={0}
                     onClick={() => setSelectedExamId(e.id)}
-                    className={`cursor-pointer transition-colors ${
+                    onKeyDown={(ev) => {
+                      if (ev.key === 'Enter' || ev.key === ' ') {
+                        ev.preventDefault();
+                        setSelectedExamId(e.id);
+                      }
+                    }}
+                    className={`cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-red-200 ${
                       e.id === selectedExamId ? 'bg-red-50/60' : 'hover:bg-red-50/30'
                     }`}
                   >
                     <td className="py-3 px-3 font-semibold text-[#2a2424]">{e.title}</td>
                     <td className="py-3 px-3">
-                      <span className={`text-[11px] font-semibold uppercase px-2 py-0.5 rounded-full border ${
+                      <span className={`text-xs font-semibold uppercase px-2 py-0.5 rounded-full border ${
                         e.status === 'live'
                           ? 'bg-brand-600 text-white border-brand-600'
                           : 'bg-brand-50 text-brand-700 border-red-100'
@@ -261,14 +268,14 @@ export default function DashboardView() {
                     </td>
                     <td className="py-3 px-3 font-mono text-xs">{e.questionCount || 0}</td>
                     <td className="py-3 px-3 text-neutral-600">{e.durationMinutes}m</td>
-                    <td className="py-3 px-3 font-mono text-xs text-neutral-600">{e.joinPolicy}</td>
+                    <td className="py-3 px-3 text-xs text-neutral-600">{e.joinPolicy === 'FIXED_END' ? 'Same End Time' : 'Full Time'}</td>
                     <td className="py-3 px-3 text-right" onClick={ev => ev.stopPropagation()}>
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           onClick={() => navigate(`/admin/monitor?examId=${e.id}`)}
                           className="btn-secondary btn-sm"
                         >
-                          Proctor
+                          Live Watch
                         </button>
                         <button
                           onClick={() => navigate(`/admin/results?examId=${e.id}`)}

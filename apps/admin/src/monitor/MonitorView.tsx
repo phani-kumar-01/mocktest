@@ -3,8 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { MonitorResponse, MonitorStudentRow } from '@elite/shared';
+import { useFeedback } from '../components/Feedback.js';
 
 export default function MonitorView() {
+  const { notify, confirm } = useFeedback();
   const [searchParams, setSearchParams] = useSearchParams();
   const examIdParam = searchParams.get('examId') || '';
   const [search, setSearch] = useState('');
@@ -38,7 +40,8 @@ export default function MonitorView() {
     queryKey: ['adminLiveMonitor', selectedExamId],
     queryFn: () => api.get(`/admin/exams/${selectedExamId}/monitor`),
     enabled: !!selectedExamId,
-    refetchInterval: 3000
+    refetchInterval: 3000,
+    refetchIntervalInBackground: false
   });
 
   // Query for student attempt inspection
@@ -62,19 +65,21 @@ export default function MonitorView() {
         setSearchParams({ examId: res.id });
       }
     } catch (err: any) {
-      alert(err.message || 'Restart failed');
+      notify(err.message || 'Could not restart test', 'error');
     } finally {
       setIsRestarting(false);
     }
   };
 
   const handleForceSubmit = async (attemptId: string, rollNo: string) => {
-    if (!confirm(`Force-submit exam for student ${rollNo}?`)) return;
+    const ok = await confirm(`Submit the test right now for student ${rollNo}?`, { title: 'Submit for student', confirmLabel: 'Force Submit', danger: true });
+    if (!ok) return;
     try {
       await api.post(`/admin/attempts/${attemptId}/force-submit`);
       refetch();
+      notify(`Submitted test for ${rollNo}.`, 'success');
     } catch (err: any) {
-      alert(err.message || 'Force submit failed');
+      notify(err.message || 'Could not submit test', 'error');
     }
   };
 
@@ -85,30 +90,35 @@ export default function MonitorView() {
       setShowExtendModal(false);
       refetch();
       refetchExams();
+      notify(`Added ${extendMinutes} minutes.`, 'success');
     } catch (err: any) {
-      alert(err.message || 'Failed to extend exam');
+      notify(err.message || 'Could not extend time', 'error');
     }
   };
 
   const handleStopExam = async () => {
     if (!selectedExamId) return;
-    if (!confirm('End this live exam now? Active students will be auto-submitted.')) return;
+    const ok = await confirm('End this live test now? Active students will have their answers turned in automatically.', { title: 'End test', confirmLabel: 'End Test', danger: true });
+    if (!ok) return;
     try {
       await api.post(`/admin/exams/${selectedExamId}/stop`);
       refetch();
       refetchExams();
+      notify('Test ended.', 'info');
     } catch (err: any) {
-      alert(err.message || 'Failed to end exam');
+      notify(err.message || 'Could not end test', 'error');
     }
   };
 
   const handleResetAttempt = async (attemptId: string, rollNo: string) => {
-    if (!confirm(`RESET attempt for ${rollNo}? This will delete all saved answers and allow the student to re-enter! Use only for confirmed technical faults.`)) return;
+    const ok = await confirm(`Reset test for ${rollNo}? This clears their answers so they can start over. Only use this if something went wrong on their device.`, { title: 'Reset student test', confirmLabel: 'Reset', danger: true });
+    if (!ok) return;
     try {
       await api.post(`/admin/attempts/${attemptId}/reset`);
       refetch();
+      notify(`Reset test for ${rollNo}.`, 'success');
     } catch (err: any) {
-      alert(err.message || 'Reset failed');
+      notify(err.message || 'Could not reset test', 'error');
     }
   };
 
@@ -144,13 +154,13 @@ export default function MonitorView() {
   return (
     <div className="space-y-6 text-[#2a2424]">
       {/* Top Bar with Exam Selector */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-red-100 pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Live Proctoring</h1>
-          <p className="text-neutral-500 text-sm">Real-time status, progress tracking, and emergency controls</p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Live Watch</h1>
+          <p className="text-neutral-600 text-sm">See who is taking the test, their progress, and quick controls</p>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <label className="text-xs font-medium text-neutral-600">Select Exam</label>
           <select
             value={selectedExamId}
@@ -204,41 +214,41 @@ export default function MonitorView() {
       {/* Live Counter Cards */}
       {monitorData && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded border border-black">
+          <div className="bg-white p-5 rounded border border-red-100">
             <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">Total Eligible</span>
-            <p className="text-2xl font-black text-black mt-1">{monitorData.counts.eligible}</p>
+            <p className="text-2xl font-black text-ink mt-1">{monitorData.counts.eligible}</p>
           </div>
-          <div className="bg-white p-5 rounded border border-black">
+          <div className="bg-white p-5 rounded border border-red-100">
             <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">Not Yet Joined</span>
-            <p className="text-2xl font-black text-black mt-1">{monitorData.counts.notJoined}</p>
+            <p className="text-2xl font-black text-ink mt-1">{monitorData.counts.notJoined}</p>
           </div>
-          <div className="bg-white p-5 rounded border border-black">
+          <div className="bg-white p-5 rounded border border-red-100">
             <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">In Progress</span>
-            <p className="text-2xl font-black text-black mt-1">{monitorData.counts.inProgress}</p>
+            <p className="text-2xl font-black text-ink mt-1">{monitorData.counts.inProgress}</p>
           </div>
-          <div className="bg-white p-5 rounded border border-black">
+          <div className="bg-white p-5 rounded border border-red-100">
             <span className="text-xs font-bold uppercase tracking-wider text-neutral-500">Submitted</span>
-            <p className="text-2xl font-black text-black mt-1">{monitorData.counts.submitted}</p>
+            <p className="text-2xl font-black text-ink mt-1">{monitorData.counts.submitted}</p>
           </div>
         </div>
       )}
 
       {/* Filter and Table */}
-      <div className="bg-white rounded border border-black space-y-4 p-5">
+      <div className="bg-white rounded border border-red-100 space-y-4 p-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <input
             type="text"
             value={search}
             onChange={e => setSearch(e.target.value)}
             placeholder="Search student roll number or name..."
-            className="w-full max-w-sm px-3.5 py-1.5 border border-black rounded text-sm text-black focus:outline-none focus:ring-1 focus:ring-black"
+            className="w-full max-w-sm px-3.5 py-1.5 border border-red-100 rounded text-sm text-ink focus:outline-none focus:ring-1 focus:ring-brand-300"
           />
 
           <div className="flex items-center space-x-3">
             <select
               value={statusFilter}
               onChange={e => setStatusFilter(e.target.value)}
-              className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-semibold"
+              className="px-3 py-1.5 border border-red-100 rounded text-xs bg-white text-ink font-semibold"
             >
               <option value="">All Statuses</option>
               <option value="in_progress">In Progress</option>
@@ -247,29 +257,29 @@ export default function MonitorView() {
               <option value="not_joined">Not Joined</option>
             </select>
             <span className="text-xs text-neutral-600 font-bold uppercase flex items-center">
-              <span className="w-2 h-2 rounded-full bg-black mr-1.5"></span>
-              Live Polling (3s)
+              <span className="w-2 h-2 rounded-full bg-brand-600 mr-1.5"></span>
+              Updates automatically
             </span>
           </div>
         </div>
 
         {/* Monitor Table */}
-        <div className="overflow-x-auto rounded border border-black">
-          <table className="w-full text-left text-sm text-black">
-            <thead className="bg-neutral-100 text-xs text-black font-bold border-b border-black uppercase">
+        <div className="overflow-x-auto rounded border border-red-100">
+          <table className="w-full text-left text-sm text-ink">
+            <thead className="bg-neutral-100 text-xs text-ink font-bold border-b border-red-100 uppercase">
               <tr>
                 <th className="py-3 px-4">Roll Number</th>
                 <th className="py-3 px-4">Student Name</th>
                 <th className="py-3 px-4">Status</th>
                 <th className="py-3 px-4">Answer Progress</th>
                 <th className="py-3 px-4">Live Score</th>
-                <th className="py-3 px-4 text-center">Safe Browser</th>
-                <th className="py-3 px-4 text-center">Tab Switches</th>
+                <th className="py-3 px-4 text-center">Screen Lock</th>
+                <th className="py-3 px-4 text-center">Left Window</th>
                 <th className="py-3 px-4">Deadline</th>
                 <th className="py-3 px-4 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y border-b border-black">
+            <tbody className="divide-y border-b border-red-100">
               {filteredStudents.length === 0 ? (
                 <tr><td colSpan={9} className="py-8 text-center text-neutral-500">No students matching criteria.</td></tr>
               ) : (
@@ -279,23 +289,23 @@ export default function MonitorView() {
                   const isSubmitted = s.status === 'submitted' || s.status === 'auto_submitted';
 
                   let statusBadge = 'bg-neutral-100 text-neutral-600 border border-neutral-300';
-                  if (isInProgress) statusBadge = 'bg-black text-white border border-black font-bold';
-                  if (isSubmitted) statusBadge = 'bg-neutral-100 text-black border border-black font-bold';
+                  if (isInProgress) statusBadge = 'bg-brand-600 text-white border border-red-100 font-bold';
+                  if (isSubmitted) statusBadge = 'bg-neutral-100 text-ink border border-red-100 font-bold';
 
                   const securityCount = s.securityViolations || 0;
 
                   return (
                     <tr key={s.studentId} className="hover:bg-neutral-50">
-                      <td className="py-3 px-4 font-mono font-bold text-black">{s.rollNo}</td>
-                      <td className="py-3 px-4 font-medium text-black">{s.name}</td>
+                      <td className="py-3 px-4 font-mono font-bold text-ink">{s.rollNo}</td>
+                      <td className="py-3 px-4 font-medium text-ink">{s.name}</td>
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className={`text-xs px-2.5 py-0.5 rounded uppercase font-bold ${statusBadge}`}>
                             {s.status.replace('_', ' ')}
                           </span>
                           {s.status === 'auto_submitted' && securityCount > 3 && (
-                            <span className="text-[10px] px-2 py-0.5 rounded uppercase font-bold bg-red-600 text-white">
-                              CHEAT
+                            <span className="text-xs px-2 py-0.5 rounded uppercase font-bold bg-red-600 text-white">
+                              FLAGGED
                             </span>
                           )}
                         </div>
@@ -307,19 +317,19 @@ export default function MonitorView() {
                             <span>{pct}%</span>
                           </div>
                           <div className="w-full bg-neutral-200 rounded-full h-1.5 overflow-hidden">
-                            <div className="bg-black h-1.5 rounded-full" style={{ width: `${pct}%` }}></div>
+                            <div className="bg-brand-600 h-1.5 rounded-full" style={{ width: `${pct}%` }}></div>
                           </div>
                         </div>
                       </td>
                       <td className="py-3 px-4">
                         {s.status === 'not_joined' ? (
-                          <span className="text-xs text-neutral-400">—</span>
+                          <span className="text-xs text-neutral-600">—</span>
                         ) : (
                           <div className="space-y-0.5">
-                            <div className="text-xs font-black text-black">
+                            <div className="text-xs font-black text-ink">
                               {s.liveScore ?? 0} / {s.liveMaxMarks ?? s.totalQuestions} <span className="font-semibold text-neutral-600">({s.livePct ?? 0}%)</span>
                             </div>
-                            <div className="text-[11px] font-mono text-neutral-600">
+                            <div className="text-xs font-mono text-neutral-600">
                               <span className="text-emerald-700 font-bold">✓{s.liveCorrect ?? 0}</span>{' '}
                               <span className="text-red-700 font-bold">✗{s.liveWrong ?? 0}</span>
                             </div>
@@ -328,7 +338,7 @@ export default function MonitorView() {
                       </td>
                       <td className="py-3 px-4 text-center">
                         {s.status === 'not_joined' ? (
-                          <span className="text-xs text-neutral-400">—</span>
+                          <span className="text-xs text-neutral-600">—</span>
                         ) : securityCount > 0 ? (
                           <span className="text-xs font-bold text-red-700 bg-red-50 border border-red-300 px-2 py-0.5 rounded inline-flex items-center space-x-1">
                             <span>⚠️ {securityCount} violations</span>
@@ -341,11 +351,11 @@ export default function MonitorView() {
                       </td>
                       <td className="py-3 px-4 text-center">
                         {s.tabSwitches > 0 ? (
-                          <span className="text-xs font-bold text-black bg-neutral-100 px-2 py-0.5 rounded border border-black">
+                          <span className="text-xs font-bold text-ink bg-neutral-100 px-2 py-0.5 rounded border border-red-100">
                             {s.tabSwitches} switches
                           </span>
                         ) : (
-                          <span className="text-xs text-neutral-400">0</span>
+                          <span className="text-xs text-neutral-600">0</span>
                         )}
                       </td>
                       <td className="py-3 px-4 text-xs font-mono text-neutral-600">
@@ -391,19 +401,20 @@ export default function MonitorView() {
       {/* Student Attempt Live Inspection Drawer */}
       {selectedAttemptId && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex justify-end">
-          <div className="bg-white max-w-2xl w-full h-full border-l-2 border-black p-6 overflow-y-auto space-y-6 text-black">
-            <div className="flex items-center justify-between pb-4 border-b border-black">
+          <div className="bg-white max-w-2xl w-full h-full border-l-2 border-red-100 p-6 overflow-y-auto space-y-6 text-ink">
+            <div className="flex items-center justify-between pb-4 border-b border-red-100">
               <div>
-                <h3 className="text-xl font-black text-black uppercase tracking-tight">
+                <h3 className="text-xl font-black text-ink uppercase tracking-tight">
                   {inspectData?.student?.name || 'Student Attempt Inspection'}
                 </h3>
                 <p className="text-xs font-mono text-neutral-600">
-                  Roll No: {inspectData?.student?.rollNo} | Status: <span className="font-bold uppercase text-black">{inspectData?.attempt?.status}</span>
+                  Roll No: {inspectData?.student?.rollNo} | Status: <span className="font-bold uppercase text-ink">{inspectData?.attempt?.status}</span>
                 </p>
               </div>
               <button
+                aria-label="Close details"
                 onClick={() => setSelectedAttemptId(null)}
-                className="btn-ghost btn-sm text-lg px-2"
+                className="btn-ghost btn-sm text-lg px-2.5"
               >
                 ✕
               </button>
@@ -414,25 +425,25 @@ export default function MonitorView() {
             ) : inspectData ? (
               <>
                 {/* Stats Summary */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-neutral-50 p-4 rounded border border-black text-center">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-neutral-50 p-4 rounded border border-red-100 text-center">
                   <div>
-                    <span className="text-[11px] font-bold uppercase text-neutral-500">Progress</span>
-                    <p className="text-lg font-black text-black mt-0.5">
+                    <span className="text-xs font-bold uppercase text-neutral-500">Progress</span>
+                    <p className="text-lg font-black text-ink mt-0.5">
                       {inspectData.stats.answeredCount} / {inspectData.stats.totalQuestions}
                     </p>
                   </div>
                   <div>
-                    <span className="text-[11px] font-bold uppercase text-neutral-500">Correct Est.</span>
-                    <p className="text-lg font-black text-black mt-0.5">{inspectData.stats.correctCount}</p>
+                    <span className="text-xs font-bold uppercase text-neutral-500">Correct Est.</span>
+                    <p className="text-lg font-black text-ink mt-0.5">{inspectData.stats.correctCount}</p>
                   </div>
                   <div>
-                    <span className="text-[11px] font-bold uppercase text-neutral-500">Safe Browser</span>
+                    <span className="text-xs font-bold uppercase text-neutral-500">Safe Browser</span>
                     <p className="text-xs font-bold text-emerald-700 mt-1">
                       {inspectData.attempt.isSafeBrowser ? '🛡️ Active' : 'Standard'}
                     </p>
                   </div>
                   <div>
-                    <span className="text-[11px] font-bold uppercase text-neutral-500">Violations</span>
+                    <span className="text-xs font-bold uppercase text-neutral-500">Violations</span>
                     <p className="text-lg font-black text-red-600 mt-0.5">
                       {inspectData.attempt.securityViolations || 0}
                     </p>
@@ -440,8 +451,8 @@ export default function MonitorView() {
                 </div>
 
                 {/* Emergency Controls */}
-                <div className="flex items-center justify-between p-3 bg-neutral-100 rounded border border-black">
-                  <span className="text-xs font-bold uppercase text-black">Emergency Actions:</span>
+                <div className="flex items-center justify-between p-3 bg-neutral-100 rounded border border-red-100">
+                  <span className="text-xs font-bold uppercase text-ink">Emergency Actions:</span>
                   <div className="flex items-center gap-2">
                     {inspectData.attempt.status === 'in_progress' && (
                       <button
@@ -468,7 +479,7 @@ export default function MonitorView() {
 
                 {/* Question-by-Question Live View */}
                 <div className="space-y-4">
-                  <h4 className="font-bold text-sm uppercase text-black border-b border-black pb-2">
+                  <h4 className="font-bold text-sm uppercase text-ink border-b border-red-100 pb-2">
                     Questions Assigned & Answers Given ({inspectData.questions?.length})
                   </h4>
 
@@ -477,28 +488,28 @@ export default function MonitorView() {
                       const isAnswered = q.studentAnswer !== null;
 
                       return (
-                        <div key={q.questionId} className="p-4 bg-white rounded border border-black space-y-2">
+                        <div key={q.questionId} className="p-4 bg-white rounded border border-red-100 space-y-2">
                           <div className="flex items-center justify-between text-xs">
-                            <span className="font-bold uppercase text-black">
+                            <span className="font-bold uppercase text-ink">
                               Q{q.index}. {q.topic} {q.subtopic ? `(${q.subtopic})` : ''}
                             </span>
                             <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase border border-black ${
+                              className={`px-2 py-0.5 rounded text-xs font-bold uppercase border border-red-100 ${
                                 !isAnswered
                                   ? 'bg-neutral-100 text-neutral-600'
                                   : q.isCorrect
-                                  ? 'bg-black text-white'
-                                  : 'bg-neutral-200 text-black'
+                                  ? 'bg-brand-600 text-white'
+                                  : 'bg-neutral-200 text-ink'
                               }`}
                             >
                               {!isAnswered ? 'Unanswered' : q.isCorrect ? '✓ Correct' : '✕ Wrong'}
                             </span>
                           </div>
 
-                          <p className="text-xs text-black leading-relaxed font-medium">{q.bodyMd}</p>
+                          <p className="text-xs text-ink leading-relaxed font-medium">{q.bodyMd}</p>
 
                           {q.codeSnippet && (
-                            <pre className="p-2 bg-neutral-50 rounded border border-neutral-300 font-mono text-[11px] overflow-x-auto text-black">
+                            <pre className="p-2 bg-neutral-50 rounded border border-neutral-300 font-mono text-xs overflow-x-auto text-ink">
                               {q.codeSnippet}
                             </pre>
                           )}
@@ -510,19 +521,19 @@ export default function MonitorView() {
 
                               let optClass = 'border-neutral-200 bg-white text-neutral-700';
                               if (isSelected && isCorrectOpt) {
-                                optClass = 'border-black bg-neutral-900 text-white font-bold';
+                                optClass = 'border-red-100 bg-neutral-900 text-white font-bold';
                               } else if (isSelected && !isCorrectOpt) {
-                                optClass = 'border-black bg-neutral-200 text-black font-semibold';
+                                optClass = 'border-red-100 bg-neutral-200 text-ink font-semibold';
                               } else if (isCorrectOpt) {
-                                optClass = 'border-black bg-neutral-100 text-black font-bold';
+                                optClass = 'border-red-100 bg-neutral-100 text-ink font-bold';
                               }
 
                               return (
-                                <div key={opt.key} className={`p-2 rounded border text-[11px] ${optClass}`}>
+                                <div key={opt.key} className={`p-2 rounded border text-xs ${optClass}`}>
                                   <span className="font-bold mr-1.5 uppercase">[{opt.key}]</span>
                                   <span>{opt.text}</span>
-                                  {isSelected && <span className="ml-1 text-[10px] font-black uppercase">(Chosen)</span>}
-                                  {isCorrectOpt && <span className="ml-1 text-[10px] font-black uppercase">✓</span>}
+                                  {isSelected && <span className="ml-1 text-xs font-black uppercase">(Chosen)</span>}
+                                  {isCorrectOpt && <span className="ml-1 text-xs font-black uppercase">✓</span>}
                                 </div>
                               );
                             })}
@@ -542,7 +553,7 @@ export default function MonitorView() {
       {showExtendModal && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-sm w-full p-6 space-y-4 border border-red-100 shadow-xl">
-            <h3 className="text-lg font-bold text-black uppercase">Extend Active Exam Time</h3>
+            <h3 className="text-lg font-bold text-ink uppercase">Extend Active Exam Time</h3>
             <p className="text-xs text-neutral-600">
               Adds minutes immediately to all active students' deadlines.
             </p>
@@ -573,11 +584,11 @@ export default function MonitorView() {
       {/* Restart Modal */}
       {showRestartModal && currentExam && (
         <div className="fixed inset-0 bg-neutral-900/45 backdrop-blur-[2px] z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded max-w-lg w-full p-6 space-y-5 border-2 border-black">
-            <div className="border-b border-black pb-3">
-              <h3 className="text-lg font-bold text-black uppercase">Restart Exam: {currentExam.title}</h3>
-              <p className="text-xs text-neutral-600 mt-1">
-                Choose whether to keep exam runs isolated in separate instances or merge test-takers together.
+          <div className="bg-white rounded max-w-lg w-full p-6 space-y-5 border-2 border-red-100">
+            <div className="border-b border-red-100 pb-3">
+              <h3 className="text-lg font-bold text-ink uppercase">Restart Exam: {currentExam.title}</h3>
+                <p className="text-xs text-neutral-600 mt-1">
+                Choose whether to start a separate session or add new students to this same test.
               </p>
             </div>
 
@@ -585,7 +596,7 @@ export default function MonitorView() {
               <label
                 onClick={() => setRestartMode('separate')}
                 className={`block p-4 rounded border-2 cursor-pointer transition-all ${
-                  restartMode === 'separate' ? 'border-black bg-neutral-100' : 'border-neutral-300 hover:border-black'
+                  restartMode === 'separate' ? 'border-red-100 bg-neutral-100' : 'border-neutral-300 hover:border-red-100'
                 }`}
               >
                 <div className="flex items-start space-x-3">
@@ -597,9 +608,9 @@ export default function MonitorView() {
                     className="mt-1"
                   />
                   <div>
-                    <p className="font-bold text-sm text-black uppercase">Option 1: Create Separate Instance (New Run)</p>
+                    <p className="font-bold text-sm text-ink uppercase">Option 1: Start a Fresh Session</p>
                     <p className="text-xs text-neutral-600 mt-1">
-                      <strong>Zero collision:</strong> Creates an independent instance (e.g. Run {(currentExam.instanceNumber || 1) + 1}). Past examinees' results and records remain completely separate and uncollided.
+                      <strong>Keeps results separate:</strong> Creates a new session (Run {(currentExam.instanceNumber || 1) + 1}). Past students&apos; results stay untouched.
                     </p>
                   </div>
                 </div>
@@ -608,7 +619,7 @@ export default function MonitorView() {
               <label
                 onClick={() => setRestartMode('merge')}
                 className={`block p-4 rounded border-2 cursor-pointer transition-all ${
-                  restartMode === 'merge' ? 'border-black bg-neutral-100' : 'border-neutral-300 hover:border-black'
+                  restartMode === 'merge' ? 'border-red-100 bg-neutral-100' : 'border-neutral-300 hover:border-red-100'
                 }`}
               >
                 <div className="flex items-start space-x-3">
@@ -620,9 +631,9 @@ export default function MonitorView() {
                     className="mt-1"
                   />
                   <div>
-                    <p className="font-bold text-sm text-black uppercase">Option 2: Merge with Existing Instance</p>
+                    <p className="font-bold text-sm text-ink uppercase">Option 2: Add to This Test</p>
                     <p className="text-xs text-neutral-600 mt-1">
-                      <strong>Reopen instance:</strong> Retains existing completed submissions and allows new students to join and merge their results into this same instance.
+                      <strong>Same result list:</strong> Keeps finished answers and lets more students take this test in the same result list.
                     </p>
                   </div>
                 </div>
@@ -631,7 +642,7 @@ export default function MonitorView() {
 
             {restartMode === 'separate' && (
               <div>
-                <label className="block text-xs font-bold uppercase text-black mb-1">
+                <label className="block text-xs font-bold uppercase text-ink mb-1">
                   New Instance Title (Optional):
                 </label>
                 <input
@@ -639,7 +650,7 @@ export default function MonitorView() {
                   value={restartTitle}
                   onChange={e => setRestartTitle(e.target.value)}
                   placeholder={`${currentExam.title.replace(/\s*\(Run\s+\d+\)$/i, '')} (Run ${(currentExam.instanceNumber || 1) + 1})`}
-                  className="w-full px-3 py-2 border border-black rounded text-sm text-black"
+                  className="w-full px-3 py-2 border border-red-100 rounded text-sm text-ink"
                 />
               </div>
             )}

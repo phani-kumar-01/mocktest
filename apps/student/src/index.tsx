@@ -56,7 +56,7 @@ export default function StudentApp() {
   if (authLoading) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center">
-        <div className="text-slate-500 text-sm animate-pulse">Loading Student Portal...</div>
+        <div className="text-slate-500 text-sm animate-pulse">Loading your page...</div>
       </div>
     );
   }

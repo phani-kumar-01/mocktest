@@ -7,7 +7,7 @@ export default function QuestionPalette() {
   return (
     <div className="bg-white border-l border-red-100 w-80 flex flex-col h-full text-[#2a2424]">
       <div className="p-4 border-b border-red-100">
-        <h3 className="font-semibold text-[#2a2424] text-sm">Question Palette</h3>
+        <h3 className="font-semibold text-[#2a2424] text-sm">Questions</h3>
         {/* Legend */}
         <div className="grid grid-cols-2 gap-2 mt-3 text-xs">
           <div className="flex items-center space-x-2">
@@ -20,7 +20,7 @@ export default function QuestionPalette() {
           </div>
           <div className="flex items-center space-x-2">
             <span className="w-3.5 h-3.5 rounded bg-brand-50 border border-dashed border-brand-500"></span>
-            <span className="text-brand-700 font-medium">Flagged</span>
+            <span className="text-brand-700 font-medium">Marked</span>
           </div>
           <div className="flex items-center space-x-2">
             <span className="w-3.5 h-3.5 rounded border border-red-200 bg-white ring-2 ring-brand-500"></span>

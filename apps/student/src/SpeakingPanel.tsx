@@ -252,19 +252,19 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
     <div className="bg-[#fcfafa] border-2 border-brand-600 rounded-xl p-5 space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-brand-700">
-            {phase === 'prep' ? 'Preparation Time' : phase === 'speaking' ? 'Recording Response' : 'Response Captured'}
+          <span className="text-xs font-bold uppercase tracking-wider text-brand-700">
+            {phase === 'prep' ? 'Get Ready' : phase === 'speaking' ? 'Recording Your Answer' : 'Answer Recorded'}
           </span>
           <p className="text-xs text-neutral-500 mt-0.5">
             {phase === 'prep'
-              ? 'Read the question carefully. Speaking starts automatically when the prep timer ends, or click Start Speaking Now.'
+              ? 'Read the question carefully. Recording starts when the timer hits zero, or click Start Speaking Now.'
               : phase === 'speaking'
-                ? 'Speak clearly into your microphone (en-IN). Click Stop & Save when finished.'
+                ? 'Speak clearly into your microphone. Click Stop & Save when you finish.'
                 : saving
-                  ? 'Saving your spoken answer...'
+                  ? 'Saving your answer...'
                   : isPendingUpload
-                    ? 'Saved locally — waiting to upload. Click Retry Upload.'
-                    : 'Your spoken answer has been saved.'}
+                    ? 'Saved on your device. Click Try Again to send it.'
+                    : 'Your answer is saved.'}
           </p>
         </div>
         {phase !== 'done' && (
@@ -279,16 +279,16 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
       {sttError && (
         <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg text-xs space-y-1">
           <div>
-            Speech notice: <strong>{sttError}</strong>. Your audio is still being recorded and will be flagged for teacher review.
+            We had trouble turning your voice into text. Your voice is still recorded and your teacher will listen to it.
           </div>
           {(sttError === 'NotAllowedError' || sttError === 'not-allowed') && (
-            <div className="text-[11px] text-amber-800">
-              To enable your mic in Chrome: click the <strong>lock/tune icon</strong> in the address bar → set <strong>Microphone</strong> to <strong>Allow</strong> → click <strong>Re-record</strong>.
+            <div className="text-xs text-amber-800">
+              To turn on your mic in Chrome: click the <strong>lock icon</strong> next to the website address → set <strong>Microphone</strong> to <strong>Allow</strong> → click <strong>Record Again</strong>.
             </div>
           )}
           {(sttError === 'NotFoundError' || sttError === 'audio-capture') && (
-            <div className="text-[11px] text-amber-800">
-              No microphone detected. Plug in earphones/mic or type your answer in the text box below.
+            <div className="text-xs text-amber-800">
+              We could not find a microphone. Plug in your headset/mic or type your answer in the box below.
             </div>
           )}
         </div>
@@ -296,9 +296,9 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
 
       {phase === 'speaking' && (
         <div className="space-y-1">
-          <div className="flex justify-between text-[11px] text-neutral-500">
-            <span>Mic Level</span>
-            <span>{micLevel > 5 ? 'Picking up voice' : 'Quiet / muted'}</span>
+          <div className="flex justify-between text-xs text-neutral-500">
+            <span>Mic Sound</span>
+            <span>{micLevel > 5 ? 'We can hear you' : 'Very quiet'}</span>
           </div>
           <div className="w-full h-2 bg-red-50 rounded-full overflow-hidden border border-red-100">
             <div className="h-full bg-emerald-500 transition-all duration-75" style={{ width: `${micLevel}%` }} />
@@ -311,7 +311,7 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
           value={finalText}
           onChange={e => setFinalText(e.target.value)}
           rows={4}
-          placeholder="No speech detected — you can type or edit your answer here, then click Save Text."
+          placeholder="No voice heard — you can type or fix your answer here, then click Save Answer."
           className="w-full bg-white border border-red-200 rounded-lg p-3 text-sm leading-relaxed text-[#2a2424] focus:outline-none focus:ring-2 focus:ring-brand-500"
         />
       ) : (
@@ -319,11 +319,11 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
           {finalText || interimText ? (
             <>
               <span>{finalText}</span>
-              {interimText && <span className="text-neutral-400 italic"> {interimText}</span>}
+              {interimText && <span className="text-neutral-600 italic"> {interimText}</span>}
             </>
           ) : (
-            <span className="text-neutral-400 italic">
-              {phase === 'prep' ? 'Transcript will appear here once you start speaking...' : 'Listening...'}
+            <span className="text-neutral-600 italic">
+              {phase === 'prep' ? 'Your words will appear here when you start speaking...' : 'Listening...'}
             </span>
           )}
         </div>
@@ -362,7 +362,7 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
               }}
               className="btn-primary btn-md"
             >
-              {saving ? 'Saving...' : 'Save Edited Answer'}
+              {saving ? 'Saving...' : 'Save Answer'}
             </button>
             <button
               type="button"
@@ -378,13 +378,13 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
               }}
               className="btn-secondary btn-md"
             >
-              Re-record
+              Record Again
             </button>
           </>
         )}
         {phase === 'done' && isPendingUpload && !saving && (
           <button type="button" onClick={() => retrySpokenUpload(qid)} className="btn-secondary btn-md">
-            Retry Upload
+            Try Sending Again
           </button>
         )}
       </div>

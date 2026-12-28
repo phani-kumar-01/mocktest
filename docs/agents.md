@@ -1,12 +1,35 @@
-# Phase 1 Sub-Agents Task Ownership
+# Workspace Layout & Module Ownership
 
-- Agent A: Auth & Sessions (`apps/api/src/modules/auth/**`)
-- Agent B: Student Exam Engine (`apps/api/src/modules/student-exam/**`, `apps/api/src/jobs/autosubmit.ts`)
-- Agent C: Admin Exams, Control & Students (`apps/api/src/modules/admin-exams/**`, `apps/api/src/jobs/scheduler.ts`)
-- Agent D: Question Bank & Excel (`apps/api/src/modules/questions/**`)
-- Agent E: Student UI (`apps/web/src/student/**`)
-- Agent F: Admin UI Part 1 (`apps/web/src/admin/shell/**`, `admin/students/**`, `admin/questions/**`, `admin/exams/**`, `admin/index.tsx`)
-- Agent G: Admin UI Part 2 (`apps/web/src/admin/monitor/**`, `admin/results/**`, `admin/dashboard/**`)
-- Agent H: Scoring & Analytics (`apps/api/src/modules/results/**`, `apps/api/src/jobs/results-compute.ts`)
-- Agent I: Mail & PDF (`apps/api/src/modules/mail/**`, `apps/api/src/jobs/mailqueue.ts`)
-- Agent J: DevOps, Seed & QA (`docker-compose.yml`, `deploy/**`, `scripts/**`, `tests/**`, `docs/runbook.md`)
+Current monorepo structure:
+
+- **Shared Package (`packages/shared/src/**`)**: Shared TypeScript types and contracts (`admin.ts`, `auth.ts`, `exam.ts`, `question.ts`, `result.ts`).
+- **Student App (`apps/student/src/**`)**:
+  - `Login.tsx` — Roll number sign-in.
+  - `Home.tsx` — Waiting screen, live test entry, and submitted screen.
+  - `MicCheck.tsx` — Pre-test microphone and speech check.
+  - `Exam.tsx` — Split-screen test UI, mobile **Questions** drawer, and tab-leave reminder banner (`role="alert"`).
+  - `Palette.tsx` — Question navigation grid (answered, unanswered, marked, current).
+  - `SpeakingPanel.tsx` — Prep/record/review panel with offline retry.
+  - `TypingPanel.tsx` — Passage typing test with local draft saving.
+  - `SubmitModal.tsx` — Accessible finish-test confirmation modal.
+  - `store.ts` & `lib/spokenQueue.ts` — Zustand state, 15s batched answer sync, `localStorage` & `IndexedDB` queues.
+- **Teacher Portal (`apps/admin/src/**`)**:
+  - `shell/AdminLogin.tsx`, `shell/AdminShell.tsx` — Teacher sign-in and responsive layout with mobile drawer.
+  - `components/Feedback.tsx` — Shared `FeedbackProvider` / `useFeedback()` (`role="alertdialog"` confirm modal + toast banners).
+  - `dashboard/DashboardView.tsx` — Test overview, KPIs, and quick actions.
+  - `exams/ExamsView.tsx`, `EditExamModal.tsx`, `ExamPreviewModal.tsx` — Test creation, templates, Excel upload, inline question edit/delete, and launch/stop/extend/new-run controls.
+  - `monitor/MonitorView.tsx` — Live Watch table, student attempt inspection drawer, force submit, and reset.
+  - `speaking/SpeakingReviewView.tsx` — Student-grouped speaking review modal, audio playback, rubric scoring, CSV export, and audio cleanup.
+  - `results/ResultsView.tsx` — Results table, topic heatmap, Recharts insights, student drilldown drawer, and PDF/Excel export.
+  - `mail/MailDispatchView.tsx` — Email test, bulk/selected report dispatch, and delivery tracker.
+  - `students/StudentsView.tsx` — Student list, filters, CSV/Excel upload, CSV download, edit, password reset, and deactivate.
+- **Backend API & Jobs (`apps/api/src/**`)**:
+  - `modules/auth/**` — Student & teacher authentication and sessions.
+  - `modules/student-exam/**` — Test delivery, batched answers, spoken/typing answers, submit, and security/tab events.
+  - `modules/admin-exams/**` — Test CRUD, per-exam question import/edit/delete, live controls, monitor, and student management.
+  - `modules/questions/**` — Excel templates and question parsing/validation.
+  - `modules/results/**` — Scoring, analytics, topic matrix, and Excel export.
+  - `modules/mail/**` — PDF generation and email dispatch.
+  - `jobs/**` — Auto-submit, scheduler, results compute, speaking scorer, and mail queue workers.
+- **Design System (`DESIGN.md`)**: Shared tokens (`ink`, `surface`, `line`, `brand`), typography, buttons, and accessibility standards.
+- **DevOps & QA**: `docker-compose.yml`, `deploy/**`, `scripts/**`, `tests/**`, `docs/runbook.md`, `docs/api.md`.
