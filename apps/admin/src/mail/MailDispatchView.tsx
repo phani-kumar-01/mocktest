@@ -210,18 +210,18 @@ export default function MailDispatchView() {
           }`}></span>
           <div>
             <div className="text-xs font-bold uppercase tracking-wide text-[#2a2424]">
-              Service 2 — Marking, Analytics &amp; Mail Worker
+              Mail: Service 1 (Instant) · Service 2: ML Marking &amp; Analytics Only
             </div>
             <div className="text-xs text-neutral-500">
               {scorerHealth?.status === 'online' ? (
                 <>
-                  Online · {scorerHealth.isDraining ? 'Scoring active' : 'Idle & ready'}
+                  Service 2 Online · {scorerHealth.isDraining ? 'Scoring active' : 'Idle & ready'}
                   {scorerHealth.memoryMb ? ` · RAM ${scorerHealth.memoryMb.rss} MB (heap ${scorerHealth.memoryMb.heapUsed} MB)` : ''}
                 </>
               ) : scorerHealth?.status === 'sleeping' ? (
-                'Sleeping (auto-wakes on Publish / Start Scoring, ~60s)'
+                'Service 2 Sleeping (only wakes for Speaking ML Marking & Analytics)'
               ) : (
-                'Not configured (running locally)'
+                'Service 2 Not configured (running locally)'
               )}
             </div>
           </div>

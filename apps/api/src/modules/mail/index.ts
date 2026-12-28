@@ -7,6 +7,7 @@ import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
 import { generateStudentReportPdf } from './pdf.js';
 import { getStudentAnalysis } from '../results/index.js';
+import { job as mailQueueJob } from '../../jobs/mailqueue.js';
 import { MailStatusResponse } from '@elite/shared';
 
 const escapeHtml = (s: string) =>
@@ -17,17 +18,18 @@ const escapeHtml = (s: string) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-function triggerScorerMailDispatch(examId: string, log?: { warn: (obj: any, msg: string) => void }) {
-  const scorerUrl = process.env.SCORER_SERVICE_URL?.replace(/\/$/, '');
-  if (!scorerUrl) return;
-  fetch(`${scorerUrl}/internal/mail/${examId}/dispatch`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(process.env.SCORER_API_KEY ? { 'x-scorer-key': process.env.SCORER_API_KEY } : {})
-    },
-    body: '{}'
-  }).catch(err => log?.warn({ err }, 'Failed to wake Service 2 mail dispatcher'));
+function triggerLocalMailDispatch(log?: { warn: (obj: any, msg: string) => void }) {
+  // Service 1 sends mail directly over Brevo HTTPS API (no need to wake Service 2 for MCQ emails)
+  const drain = async () => {
+    for (let i = 0; i < 20; i++) {
+      await mailQueueJob.run();
+      const [pending] = await db.select({ count: sql<number>`count(*)::int` })
+        .from(schema.mailQueue)
+        .where(eq(schema.mailQueue.status, 'pending'));
+      if (Number(pending?.count || 0) === 0) break;
+    }
+  };
+  drain().catch(err => log?.warn({ err }, 'Local mail dispatch error'));
 }
 
 export function buildReportEmailHtml(params: {
@@ -382,7 +384,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     }
 
     if (enqueued > 0) {
-      triggerScorerMailDispatch(id, fastify.log);
+      triggerLocalMailDispatch(fastify.log);
     }
 
     return reply.send({
@@ -477,7 +479,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       .returning({ id: schema.mailQueue.id });
 
     if (updated.length > 0) {
-      triggerScorerMailDispatch(id, fastify.log);
+      triggerLocalMailDispatch(fastify.log);
     }
 
     return reply.send({ retriedCount: updated.length });

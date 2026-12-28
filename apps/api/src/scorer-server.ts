@@ -1,6 +1,6 @@
 import fastify, { FastifyRequest, FastifyReply } from 'fastify';
 import cors from '@fastify/cors';
-import { eq, sql, and } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import * as dotenv from 'dotenv';
 import { db, schema } from './db/client.js';
 import {
@@ -9,7 +9,6 @@ import {
   resetStuckSpokenRows
 } from './jobs/speaking-scorer.js';
 import { getDefaultEmbedder } from './modules/speaking/scorer.js';
-import { job as mailQueueJob } from './jobs/mailqueue.js';
 import { computePostExamAnalytics } from './modules/results/analytics.js';
 
 dotenv.config();
@@ -170,17 +169,6 @@ export async function buildScorerApp() {
       const { examId } = request.params as { examId: string };
       const analytics = await computePostExamAnalytics(examId);
       return reply.send(analytics);
-    });
-
-    // 4. Trigger HTTP-only mail queue drain (Resend / Brevo REST API — no SMTP on Render free tier)
-    internal.post('/internal/mail/:examId/dispatch', async (request, reply) => {
-      const { examId } = request.params as { examId: string };
-      const [pending] = await db.select({ count: sql<number>`count(*)::int` })
-        .from(schema.mailQueue)
-        .where(and(eq(schema.mailQueue.examId, examId), eq(schema.mailQueue.status, 'pending')));
-
-      mailQueueJob.run().catch(err => internal.log.error(err, 'Mail dispatch error'));
-      return reply.send({ triggered: true, examId, pendingCount: Number(pending?.count || 0) });
     });
   });
 
