@@ -5,8 +5,10 @@ import { requireRole } from '../../lib/session.js';
 import { AppError } from '../../lib/errors.js';
 import { isAnyExamLive } from '../../jobs/speaking-scorer.js';
 import { computeAttemptResults } from '../results/index.js';
-import { getObject, isStorageAvailable } from '../../lib/storage.js';
+import { getObject, deleteObject, isStorageAvailable } from '../../lib/storage.js';
 import { getScorerBaseUrl, scorerFetch } from '../../lib/scorer-client.js';
+import { judgeBatchWithLlm, isLlmJudgeEnabled } from './llm-judge.js';
+import { KeyPoint } from '@elite/shared';
 
 const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   fastify.addHook('preHandler', requireRole('admin'));
@@ -133,6 +135,8 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       maxMarks: schema.examQuestions.marks,
       keyPoints: schema.examQuestions.keyPoints,
       transcript: schema.spokenAnswers.transcript,
+      originalTranscript: schema.spokenAnswers.originalTranscript,
+      editedTranscript: schema.spokenAnswers.editedTranscript,
       audioKey: schema.spokenAnswers.audioKey,
       durationMs: schema.spokenAnswers.durationMs,
       sttError: schema.spokenAnswers.sttError,
@@ -143,6 +147,7 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
       finalScore: schema.spokenAnswers.finalScore,
       reviewedBy: schema.spokenAnswers.reviewedBy,
       reviewedAt: schema.spokenAnswers.reviewedAt,
+      teacherNote: schema.spokenAnswers.teacherNote,
       savedAt: schema.spokenAnswers.savedAt
     })
       .from(schema.spokenAnswers)
@@ -178,6 +183,119 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     });
   });
 
+  // 6. POST /api/admin/exams/:id/speaking/batch-judge (bulk LLM Judge using A0542 anonymous codes)
+  fastify.post('/admin/exams/:id/speaking/batch-judge', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!isLlmJudgeEnabled()) {
+      throw new AppError(400, 'LLM_JUDGE_DISABLED', 'Set LLM_JUDGE_PROVIDER and LLM_JUDGE_API_KEY to use bulk LLM judging.');
+    }
+
+    const rows = await db.select({
+      id: schema.spokenAnswers.id,
+      questionId: schema.spokenAnswers.questionId,
+      questionBody: schema.examQuestions.bodyMd,
+      keyPoints: schema.examQuestions.keyPoints,
+      transcript: schema.spokenAnswers.transcript,
+      rollNo: schema.students.rollNo,
+      pointResults: schema.spokenAnswers.pointResults
+    })
+      .from(schema.spokenAnswers)
+      .innerJoin(schema.attempts, eq(schema.spokenAnswers.attemptId, schema.attempts.id))
+      .innerJoin(schema.students, eq(schema.attempts.studentId, schema.students.id))
+      .innerJoin(schema.examQuestions, eq(schema.spokenAnswers.questionId, schema.examQuestions.id))
+      .where(eq(schema.attempts.examId, id));
+
+    const byQuestion = new Map<string, typeof rows>();
+    for (const r of rows) {
+      if (!r.transcript?.trim()) continue;
+      const list = byQuestion.get(r.questionId) || [];
+      list.push(r);
+      byQuestion.set(r.questionId, list);
+    }
+
+    let judgedCount = 0;
+    for (const [, qRows] of byQuestion.entries()) {
+      const sample = qRows[0];
+      const keyPoints = (Array.isArray(sample.keyPoints) ? sample.keyPoints : []) as KeyPoint[];
+      if (keyPoints.length === 0) continue;
+
+      const verdicts = await judgeBatchWithLlm({
+        questionBody: sample.questionBody,
+        keyPoints,
+        items: qRows.map(r => ({ id: r.id, rollNo: r.rollNo, transcript: r.transcript || '' })),
+        batchSize: 50
+      });
+
+      for (const r of qRows) {
+        const verdict = verdicts.get(r.id);
+        if (!verdict) continue;
+        const prev = (r.pointResults as Record<string, any>) || {};
+        const flags = new Set<string>(Array.isArray(prev.flags) ? prev.flags : []);
+        flags.add('llm_judged');
+        if (verdict.contradiction) flags.add('contradiction');
+        await db.update(schema.spokenAnswers)
+          .set({
+            suggestedScore: String(verdict.suggestedScore),
+            pointResults: { ...prev, flags: Array.from(flags), llmVerdict: verdict }
+          })
+          .where(eq(schema.spokenAnswers.id, r.id));
+        judgedCount += 1;
+      }
+    }
+
+    return reply.send({ examId: id, judgedCount });
+  });
+
+  // 7. GET /api/admin/exams/:id/speaking/calibration (MiniLM vs teacher agreement stats)
+  fastify.get('/admin/exams/:id/speaking/calibration', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const rows = await db.select({
+      suggested: schema.spokenAnswers.suggestedScore,
+      final: schema.spokenAnswers.finalScore
+    })
+      .from(schema.spokenAnswers)
+      .innerJoin(schema.attempts, eq(schema.spokenAnswers.attemptId, schema.attempts.id))
+      .where(and(eq(schema.attempts.examId, id), eq(schema.spokenAnswers.status, 'final')));
+
+    const pairs = rows.filter(r => r.suggested != null && r.final != null)
+      .map(r => ({ s: Number(r.suggested), f: Number(r.final) }));
+    if (pairs.length === 0) {
+      return reply.send({ reviewedPairs: 0, exactMatchPct: 0, avgAbsDelta: 0, overScored: 0, underScored: 0 });
+    }
+    const exact = pairs.filter(p => Math.abs(p.s - p.f) < 0.01).length;
+    const avgAbsDelta = pairs.reduce((sum, p) => sum + Math.abs(p.s - p.f), 0) / pairs.length;
+    const overScored = pairs.filter(p => p.s > p.f + 0.01).length;
+    const underScored = pairs.filter(p => p.s < p.f - 0.01).length;
+    return reply.send({
+      reviewedPairs: pairs.length,
+      exactMatchPct: Number(((exact / pairs.length) * 100).toFixed(1)),
+      avgAbsDelta: Number(avgAbsDelta.toFixed(2)),
+      overScored,
+      underScored
+    });
+  });
+
+  // 8. DELETE /api/admin/exams/:id/speaking/audio (free Neon 5 GB storage after finalization)
+  fastify.delete('/admin/exams/:id/speaking/audio', async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const rows = await db.select({ id: schema.spokenAnswers.id, audioKey: schema.spokenAnswers.audioKey })
+      .from(schema.spokenAnswers)
+      .innerJoin(schema.attempts, eq(schema.spokenAnswers.attemptId, schema.attempts.id))
+      .where(eq(schema.attempts.examId, id));
+
+    let deletedCount = 0;
+    for (const r of rows) {
+      if (!r.audioKey) continue;
+      if (isStorageAvailable) {
+        await deleteObject(r.audioKey);
+      }
+      await db.update(schema.spokenAnswers).set({ audioKey: null }).where(eq(schema.spokenAnswers.id, r.id));
+      deletedCount += 1;
+    }
+
+    return reply.send({ examId: id, deletedCount });
+  });
+
   // 5. POST /api/admin/exams/:id/speaking/retry-failed
   fastify.post('/admin/exams/:id/speaking/retry-failed', async (request, reply) => {
     const { id } = request.params as { id: string };
@@ -208,7 +326,7 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
   // 4. PUT /api/admin/speaking/:spokenId/review
   fastify.put('/admin/speaking/:spokenId/review', async (request, reply) => {
     const { spokenId } = request.params as { spokenId: string };
-    const { finalScore } = (request.body as { finalScore: number }) || {};
+    const { finalScore, teacherNote } = (request.body as { finalScore: number; teacherNote?: string }) || {};
     const admin = request.sessionUser!;
 
     if (typeof finalScore !== 'number' || !Number.isFinite(finalScore)) {
@@ -238,6 +356,7 @@ const speakingRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) => {
     const [updated] = await db.update(schema.spokenAnswers)
       .set({
         finalScore: String(finalScore),
+        teacherNote: typeof teacherNote === 'string' ? teacherNote.trim().slice(0, 500) || null : undefined,
         status: 'final',
         reviewedBy: admin.username || admin.name || admin.id,
         reviewedAt: now

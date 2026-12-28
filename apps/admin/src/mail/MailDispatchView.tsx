@@ -205,9 +205,9 @@ export default function MailDispatchView() {
             scorerHealth?.status === 'online'
               ? 'bg-emerald-500'
               : scorerHealth?.status === 'sleeping'
-              ? 'bg-amber-400'
+              ? 'bg-red-500'
               : 'bg-neutral-300'
-          }`}></span>
+          }`} title={scorerHealth?.status === 'online' ? 'Service 2 connected' : 'Service 2 sleeping / offline'}></span>
           <div>
             <div className="text-xs font-bold uppercase tracking-wide text-[#2a2424]">
               Mail: Service 1 (Instant) · Service 2: ML Marking &amp; Analytics Only

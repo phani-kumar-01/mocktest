@@ -261,6 +261,7 @@ ALTER TABLE exam_questions DROP CONSTRAINT IF EXISTS exam_questions_type_check;
 ALTER TABLE exam_questions ADD CONSTRAINT exam_questions_type_check CHECK (type IN ('mcq','speak','choose_explain','typing'));
 ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS original_transcript text;
 ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS edited_transcript text;
+ALTER TABLE spoken_answers ADD COLUMN IF NOT EXISTS teacher_note text;
 
 CREATE TABLE IF NOT EXISTS typing_answers (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

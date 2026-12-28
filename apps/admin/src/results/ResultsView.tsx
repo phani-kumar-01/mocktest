@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import MailDispatchView from '../mail/MailDispatchView.js';
 import {
@@ -24,7 +24,16 @@ export default function ResultsView() {
   const [searchTerm, setSearchTerm] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [sortBy, setSortBy] = useState<'score_desc' | 'score_asc' | 'roll_asc'>('score_desc');
+  const [isRecomputing, setIsRecomputing] = useState(false);
   const [questionFilter, setQuestionFilter] = useState<'all' | 'wrong' | 'correct'>('all');
+
+  // Live Service 2 dot (Green = Online, Red = Sleeping/Offline)
+  const { data: scorerHealth, refetch: refetchScorerHealth, isFetching: checkingScorer } = useQuery({
+    queryKey: ['adminScorerHealth'],
+    queryFn: () => api.get('/admin/scorer/health'),
+    refetchInterval: 10000
+  });
 
   // Exams list for dropdown
   const { data: exams = [] } = useQuery({
@@ -86,6 +95,19 @@ export default function ResultsView() {
     }
   };
 
+  const handleRecompute = async () => {
+    if (!selectedExamId) return;
+    setIsRecomputing(true);
+    try {
+      await api.post(`/admin/exams/${selectedExamId}/compute`);
+      await Promise.all([refetchResults(), refetchAnalytics()]);
+    } catch (err: any) {
+      alert(err.message || 'Failed to recompute results');
+    } finally {
+      setIsRecomputing(false);
+    }
+  };
+
   const handlePublishMails = async () => {
     if (!confirm('Publish results and enqueue emails to all students?')) return;
     setIsPublishing(true);
@@ -119,6 +141,10 @@ export default function ResultsView() {
       if (!hasWeakness && !isGood) return false;
     }
     return true;
+  }).sort((a: any, b: any) => {
+    if (sortBy === 'roll_asc') return String(a.rollNo || '').localeCompare(String(b.rollNo || ''));
+    if (sortBy === 'score_asc') return Number(a.total || 0) - Number(b.total || 0);
+    return Number(b.total || 0) - Number(a.total || 0);
   });
 
   const allTopics = matrixData?.topics || [];
@@ -128,7 +154,31 @@ export default function ResultsView() {
       {/* Header & Exam Selector */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-red-100 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Results & Analytics</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-[#2a2424]">Results &amp; Analytics</h1>
+            <button
+              type="button"
+              onClick={() => refetchScorerHealth()}
+              disabled={checkingScorer}
+              title="Click to check / wake Service 2"
+              className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full border border-red-100 bg-white text-xs font-medium text-[#2a2424]"
+            >
+              <span className={`w-2.5 h-2.5 rounded-full ${
+                scorerHealth?.status === 'online'
+                  ? 'bg-emerald-500'
+                  : scorerHealth?.status === 'sleeping'
+                  ? 'bg-red-500'
+                  : 'bg-neutral-300'
+              }`}></span>
+              <span>
+                {scorerHealth?.status === 'online'
+                  ? `Service 2 Online${scorerHealth.memoryMb ? ` (${scorerHealth.memoryMb.rss} MB)` : ''}`
+                  : scorerHealth?.status === 'sleeping'
+                  ? 'Service 2 Sleeping'
+                  : 'Local Mode'}
+              </span>
+            </button>
+          </div>
           <p className="text-neutral-500 text-sm">Automated evaluation: student mastery, topics good at, and topics left to learn</p>
         </div>
 
@@ -145,6 +195,15 @@ export default function ResultsView() {
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={handleRecompute}
+              disabled={isRecomputing}
+              className="btn-secondary btn-md"
+            >
+              {isRecomputing ? 'Recomputing...' : 'Recompute'}
+            </button>
 
             <a
               href={`/api/admin/exams/${selectedExamId}/export.xlsx`}
@@ -171,6 +230,18 @@ export default function ResultsView() {
           </div>
         )}
       </div>
+
+      {/* Pending Speaking Review Banner */}
+      {service2Analytics?.summary?.pendingReviewCount > 0 && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-xl flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>
+            <strong>{service2Analytics.summary.pendingReviewCount}</strong> student result(s) are waiting for teacher review before publishing &amp; email.
+          </span>
+          <Link to={`/admin/speaking?examId=${selectedExamId}`} className="btn-primary btn-sm">
+            Open Speaking Review
+          </Link>
+        </div>
+      )}
 
       {exams.length === 0 ? (
         <div className="bg-white rounded-xl border border-black p-12 text-center space-y-2">
@@ -279,6 +350,16 @@ export default function ResultsView() {
                 <option value="">All Results</option>
                 <option value="passed">Passed Only</option>
                 <option value="failed">Not Passed Only</option>
+              </select>
+
+              <select
+                value={sortBy}
+                onChange={e => setSortBy(e.target.value as 'score_desc' | 'score_asc' | 'roll_asc')}
+                className="px-3 py-1.5 border border-black rounded text-xs bg-white text-black font-semibold"
+              >
+                <option value="score_desc">Sort: High → Low</option>
+                <option value="score_asc">Sort: Low → High</option>
+                <option value="roll_asc">Sort: Roll A → Z</option>
               </select>
 
               <span className="text-xs text-neutral-600 font-bold">Showing {filteredRows.length} / {rawRows.length}</span>
@@ -782,7 +863,20 @@ export default function ResultsView() {
                         </pre>
                       )}
 
-                      {/* 4 Options Grid */}
+                      {/* Non-MCQ Answer Box (Speaking transcript / Typing text) OR 4 Options Grid */}
+                      {(!q.options || q.options.length === 0) ? (
+                        <div className="p-3 bg-white rounded border border-neutral-300 space-y-1.5">
+                          <div className="text-[11px] font-bold uppercase text-neutral-500">Student Response:</div>
+                          <div className="text-xs text-[#2a2424] whitespace-pre-wrap">
+                            {q.studentAnswer?.trim() ? q.studentAnswer : <span className="italic text-neutral-400">Not answered</span>}
+                          </div>
+                          {q.marksAwarded != null && (
+                            <div className="text-[11px] font-mono font-semibold text-brand-700">
+                              Marks awarded: {q.marksAwarded}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
                       <div className="grid grid-cols-2 gap-2 pt-1">
                         {q.options?.map((opt: any) => {
                           const isSelected = q.studentAnswer?.toLowerCase() === opt.key?.toLowerCase();
@@ -807,6 +901,7 @@ export default function ResultsView() {
                           );
                         })}
                       </div>
+                      )}
 
                       {q.explanationMd && (
                         <p className="text-neutral-600 italic pt-1 border-t border-neutral-200">

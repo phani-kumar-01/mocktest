@@ -719,7 +719,9 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
       }
 
       const [existingSpoken] = await tx.select({
-        audioKey: schema.spokenAnswers.audioKey
+        audioKey: schema.spokenAnswers.audioKey,
+        originalTranscript: schema.spokenAnswers.originalTranscript,
+        transcript: schema.spokenAnswers.transcript
       })
         .from(schema.spokenAnswers)
         .where(and(
@@ -729,12 +731,16 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
         .limit(1);
 
       const finalAudioKey = audioKey ?? existingSpoken?.audioKey ?? null;
+      const preservedOriginal = existingSpoken?.originalTranscript ?? existingSpoken?.transcript ?? transcript;
+      const editedValue = existingSpoken ? transcript : null;
 
       await tx.insert(schema.spokenAnswers)
         .values({
           attemptId: id,
           questionId: qid,
           transcript,
+          originalTranscript: transcript,
+          editedTranscript: null,
           audioKey: finalAudioKey,
           durationMs,
           sttError,
@@ -745,6 +751,8 @@ const studentExamRoutes: FastifyPluginAsync = async (fastify: FastifyInstance) =
           target: [schema.spokenAnswers.attemptId, schema.spokenAnswers.questionId],
           set: {
             transcript,
+            originalTranscript: preservedOriginal,
+            editedTranscript: editedValue,
             audioKey: finalAudioKey,
             durationMs,
             sttError,

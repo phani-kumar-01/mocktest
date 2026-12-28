@@ -48,16 +48,42 @@ export function splitTranscriptWindows(
   windowSize = 40,
   windowStep = 20
 ): string[] {
-  const words = transcript.trim().split(/\s+/).filter(Boolean);
+  const clean = transcript.trim();
+  const words = clean.split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
-  if (words.length <= windowSize) return [words.join(' ')];
 
   const windows: string[] = [];
-  for (let start = 0; start < words.length; start += windowStep) {
-    const slice = words.slice(start, start + windowSize);
-    if (slice.length === 0) break;
-    windows.push(slice.join(' '));
-    if (start + windowSize >= words.length) break;
+  const seen = new Set<string>();
+  const addWindow = (w: string) => {
+    const t = w.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      windows.push(t);
+    }
+  };
+
+  // Put sliding word windows first so long transcripts always start with bounded chunks
+  if (words.length <= windowSize) {
+    addWindow(words.join(' '));
+  } else {
+    for (let start = 0; start < words.length; start += windowStep) {
+      const slice = words.slice(start, start + windowSize);
+      if (slice.length === 0) break;
+      addWindow(slice.join(' '));
+      if (start + windowSize >= words.length) break;
+    }
+  }
+
+  // Append shorter sentence/clause windows to reduce cross-sentence negation false positives
+  const clauses = clean
+    .split(/(?<=[.!?;])\s+|\bwhile\b|\bwhereas\b/i)
+    .map(c => c.trim())
+    .filter(c => {
+      const len = c.split(/\s+/).length;
+      return len >= 3 && len <= windowSize;
+    });
+  for (const c of clauses) {
+    addWindow(c);
   }
   return windows;
 }
@@ -240,7 +266,10 @@ export async function scoreTranscriptWithEmbedder(params: {
       globalFlags.add('borderline_score');
     }
 
-    if (hasNegation(kp.text) !== hasNegation(bestWindow)) {
+    // Ignore false negation_mismatch when key point uses "cannot" to define a positive synonym like "immutable"
+    const kpIsImmutableDef = /\bimmutable\b/i.test(kp.text) && /\bcannot\b|\bcan't\b/i.test(kp.text);
+    const winSaysImmutable = /\bimmutable\b/i.test(bestWindow) && !/\bnot\s+immutable\b/i.test(bestWindow);
+    if (hasNegation(kp.text) !== hasNegation(bestWindow) && !(kpIsImmutableDef && winSaysImmutable)) {
       pointFlags.push('negation_mismatch');
       globalFlags.add('negation_mismatch');
     }

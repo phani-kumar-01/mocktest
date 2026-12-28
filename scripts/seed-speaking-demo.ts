@@ -54,6 +54,7 @@ async function main() {
     shuffleQuestions: false,
     shuffleOptions: false,
     negativeMarking: false,
+    batchFilter: 'TEST',
     assignmentMarks: '0',
     assignmentMax: '0',
     examMax: '100',

@@ -19,6 +19,7 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
   const [interimText, setInterimText] = useState<string>('');
   const [sttError, setSttError] = useState<string | null>(savedAnswer?.sttError || null);
   const [saving, setSaving] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
 
   const phaseRef = useRef(phase);
   const timerRef = useRef(timer);
@@ -26,6 +27,8 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
   const speechCtrlRef = useRef<ReturnType<typeof createSpeechController> | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const finishedRef = useRef(false);
 
@@ -46,7 +49,20 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
     };
   }, [qid, prepSeconds]);
 
+  const stopMicMeter = () => {
+    if (rafRef.current != null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setMicLevel(0);
+  };
+
   const stopMediaOnly = () => {
+    stopMicMeter();
     if (speechCtrlRef.current) {
       speechCtrlRef.current.stop();
       speechCtrlRef.current = null;
@@ -87,10 +103,15 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
       const rec = recorderRef.current;
       audioMime = rec.mimeType || 'audio/webm';
       await new Promise<void>((resolve) => {
-        rec.onstop = () => resolve();
+        const fallbackTimer = setTimeout(resolve, 1500);
+        rec.onstop = () => {
+          clearTimeout(fallbackTimer);
+          resolve();
+        };
         try {
           rec.stop();
         } catch {
+          clearTimeout(fallbackTimer);
           resolve();
         }
       });
@@ -99,6 +120,7 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
       }
     }
 
+    stopMicMeter();
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(t => t.stop());
       streamRef.current = null;
@@ -106,15 +128,18 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
 
     setFinalText(transcript);
     setInterimText('');
-    await saveSpokenAnswer({
-      qid,
-      transcript,
-      durationMs,
-      sttError: errorCode,
-      audioBlob,
-      audioMime
-    });
-    setSaving(false);
+    try {
+      await saveSpokenAnswer({
+        qid,
+        transcript,
+        durationMs,
+        sttError: errorCode,
+        audioBlob,
+        audioMime
+      });
+    } finally {
+      setSaving(false);
+    }
   };
 
   const startSpeaking = async () => {
@@ -130,6 +155,31 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
       if (navigator.mediaDevices?.getUserMedia) {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         streamRef.current = stream;
+
+        // Live microphone level bar so students know their mic is active
+        try {
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            audioCtxRef.current = ctx;
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            src.connect(analyser);
+            const data = new Uint8Array(analyser.frequencyBinCount);
+            const tick = () => {
+              if (!audioCtxRef.current) return;
+              analyser.getByteFrequencyData(data);
+              const avg = data.reduce((a, b) => a + b, 0) / data.length;
+              setMicLevel(Math.min(100, Math.round((avg / 128) * 100)));
+              rafRef.current = requestAnimationFrame(tick);
+            };
+            tick();
+          }
+        } catch {
+          // Ignore Web Audio errors on restricted devices
+        }
+
         if (typeof MediaRecorder !== 'undefined') {
           const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 24000 });
           recorder.ondataavailable = (ev) => {
@@ -227,23 +277,57 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
       </div>
 
       {sttError && (
-        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg text-xs">
-          Speech notice: <strong>{sttError}</strong>. Your audio is still being recorded and will be flagged for teacher review.
+        <div className="bg-amber-50 border border-amber-200 text-amber-900 px-3 py-2 rounded-lg text-xs space-y-1">
+          <div>
+            Speech notice: <strong>{sttError}</strong>. Your audio is still being recorded and will be flagged for teacher review.
+          </div>
+          {(sttError === 'NotAllowedError' || sttError === 'not-allowed') && (
+            <div className="text-[11px] text-amber-800">
+              To enable your mic in Chrome: click the <strong>lock/tune icon</strong> in the address bar → set <strong>Microphone</strong> to <strong>Allow</strong> → click <strong>Re-record</strong>.
+            </div>
+          )}
+          {(sttError === 'NotFoundError' || sttError === 'audio-capture') && (
+            <div className="text-[11px] text-amber-800">
+              No microphone detected. Plug in earphones/mic or type your answer in the text box below.
+            </div>
+          )}
         </div>
       )}
 
-      <div className="bg-white border border-red-100 rounded-lg p-3 min-h-[100px] max-h-[220px] overflow-y-auto text-sm leading-relaxed text-[#2a2424]">
-        {finalText || interimText ? (
-          <>
-            <span>{finalText}</span>
-            {interimText && <span className="text-neutral-400 italic"> {interimText}</span>}
-          </>
-        ) : (
-          <span className="text-neutral-400 italic">
-            {phase === 'prep' ? 'Transcript will appear here once you start speaking...' : 'Listening...'}
-          </span>
-        )}
-      </div>
+      {phase === 'speaking' && (
+        <div className="space-y-1">
+          <div className="flex justify-between text-[11px] text-neutral-500">
+            <span>Mic Level</span>
+            <span>{micLevel > 5 ? 'Picking up voice' : 'Quiet / muted'}</span>
+          </div>
+          <div className="w-full h-2 bg-red-50 rounded-full overflow-hidden border border-red-100">
+            <div className="h-full bg-emerald-500 transition-all duration-75" style={{ width: `${micLevel}%` }} />
+          </div>
+        </div>
+      )}
+
+      {phase === 'done' ? (
+        <textarea
+          value={finalText}
+          onChange={e => setFinalText(e.target.value)}
+          rows={4}
+          placeholder="No speech detected — you can type or edit your answer here, then click Save Text."
+          className="w-full bg-white border border-red-200 rounded-lg p-3 text-sm leading-relaxed text-[#2a2424] focus:outline-none focus:ring-2 focus:ring-brand-500"
+        />
+      ) : (
+        <div className="bg-white border border-red-100 rounded-lg p-3 min-h-[100px] max-h-[220px] overflow-y-auto text-sm leading-relaxed text-[#2a2424]">
+          {finalText || interimText ? (
+            <>
+              <span>{finalText}</span>
+              {interimText && <span className="text-neutral-400 italic"> {interimText}</span>}
+            </>
+          ) : (
+            <span className="text-neutral-400 italic">
+              {phase === 'prep' ? 'Transcript will appear here once you start speaking...' : 'Listening...'}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center space-x-2.5">
         {phase === 'prep' && (
@@ -256,7 +340,49 @@ export default function SpeakingPanel({ qid, prepSeconds, speakSeconds }: Speaki
             Stop &amp; Save Answer
           </button>
         )}
-        {phase === 'done' && isPendingUpload && (
+        {phase === 'done' && (
+          <>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={async () => {
+                setSaving(true);
+                try {
+                  await saveSpokenAnswer({
+                    qid,
+                    transcript: finalText,
+                    durationMs: savedAnswer?.durationMs ?? 0,
+                    sttError: null,
+                    audioBlob: null,
+                    audioMime: null
+                  });
+                } finally {
+                  setSaving(false);
+                }
+              }}
+              className="btn-primary btn-md"
+            >
+              {saving ? 'Saving...' : 'Save Edited Answer'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                stopMediaOnly();
+                finishedRef.current = false;
+                setFinalText('');
+                setInterimText('');
+                setSttError(null);
+                setTimer(prepSeconds);
+                setPhase('prep');
+              }}
+              className="btn-secondary btn-md"
+            >
+              Re-record
+            </button>
+          </>
+        )}
+        {phase === 'done' && isPendingUpload && !saving && (
           <button type="button" onClick={() => retrySpokenUpload(qid)} className="btn-secondary btn-md">
             Retry Upload
           </button>

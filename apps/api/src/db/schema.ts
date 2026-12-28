@@ -166,6 +166,7 @@ export const spokenAnswers = pgTable('spoken_answers', {
   finalScore: numeric('final_score'),
   reviewedBy: text('reviewed_by'),
   reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+  teacherNote: text('teacher_note'),
   savedAt: timestamp('saved_at', { withTimezone: true }).defaultNow()
 }, (table) => ({
   attemptQuestionUnique: unique().on(table.attemptId, table.questionId),

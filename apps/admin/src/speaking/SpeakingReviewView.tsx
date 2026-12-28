@@ -39,14 +39,28 @@ interface ReviewItem {
   finalScore: number | null;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  teacherNote?: string | null;
 }
 
 export default function SpeakingReviewView() {
   const queryClient = useQueryClient();
   const [selectedExamId, setSelectedExamId] = useState<string>('');
   const [draftScores, setDraftScores] = useState<Record<string, string>>({});
+  const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState<'all' | 'flagged' | 'review' | 'final' | 'failed'>('all');
+  const [groupByQuestion, setGroupByQuestion] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(20);
+  const [bulkApproving, setBulkApproving] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
+
+  // Live Service 2 (ML Scorer & Analytics) health dot — Green = Connected, Red = Sleeping/Offline
+  const { data: scorerHealth, refetch: refetchScorerHealth, isFetching: checkingScorer } = useQuery({
+    queryKey: ['adminScorerHealth'],
+    queryFn: () => api.get('/admin/scorer/health'),
+    refetchInterval: 10000
+  });
 
   const { data: examsData } = useQuery({
     queryKey: ['adminExams'],
@@ -82,8 +96,8 @@ export default function SpeakingReviewView() {
   });
 
   const confirmScore = useMutation({
-    mutationFn: ({ id, finalScore }: { id: string; finalScore: number }) =>
-      api.put(`/admin/speaking/${id}/review`, { finalScore }),
+    mutationFn: ({ id, finalScore, teacherNote }: { id: string; finalScore: number; teacherNote?: string }) =>
+      api.put(`/admin/speaking/${id}/review`, { finalScore, teacherNote }),
     onSuccess: () => {
       setFeedback({ type: 'ok', msg: 'Score saved and student result recalculated.' });
       queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
@@ -91,6 +105,35 @@ export default function SpeakingReviewView() {
     },
     onError: (err: any) => {
       setFeedback({ type: 'err', msg: err?.message || 'Failed to save score.' });
+    }
+  });
+
+  // Calibration stats (MiniLM vs teacher agreement)
+  const { data: calibration } = useQuery({
+    queryKey: ['speakingCalibration', activeExamId],
+    queryFn: () => api.get(`/admin/exams/${activeExamId}/speaking/calibration`),
+    enabled: Boolean(activeExamId)
+  });
+
+  const batchJudgeMutation = useMutation({
+    mutationFn: () => api.post(`/admin/exams/${activeExamId}/speaking/batch-judge`),
+    onSuccess: (res: any) => {
+      setFeedback({ type: 'ok', msg: `Bulk LLM Judge graded ${res?.judgedCount ?? 0} answer(s) using anonymous A0542-style codes.` });
+      queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
+    },
+    onError: (err: any) => {
+      setFeedback({ type: 'err', msg: err?.message || 'Bulk LLM Judge unavailable' });
+    }
+  });
+
+  const deleteAudioMutation = useMutation({
+    mutationFn: () => api.delete(`/admin/exams/${activeExamId}/speaking/audio`),
+    onSuccess: (res: any) => {
+      setFeedback({ type: 'ok', msg: `Deleted ${res?.deletedCount ?? 0} audio backup(s) to free storage.` });
+      queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
+    },
+    onError: (err: any) => {
+      setFeedback({ type: 'err', msg: err?.message || 'Failed to delete audio backups' });
     }
   });
 
@@ -107,18 +150,96 @@ export default function SpeakingReviewView() {
   });
 
   const reviews: ReviewItem[] = reviewsData?.reviews || [];
+  const cleanReviewables = reviews.filter(r => r.status === 'review' && (r.pointResults?.flags?.length || 0) === 0 && r.suggestedScore != null);
+
   const filteredReviews = reviews.filter(item => {
-    if (statusFilter === 'all') return true;
-    if (statusFilter === 'flagged') return (item.pointResults?.flags?.length || 0) > 0;
-    return item.status === statusFilter;
+    if (statusFilter === 'flagged' && (item.pointResults?.flags?.length || 0) === 0) return false;
+    if (statusFilter !== 'all' && statusFilter !== 'flagged' && item.status !== statusFilter) return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.rollNo?.toLowerCase().includes(q) ||
+      item.studentName?.toLowerCase().includes(q) ||
+      item.topic?.toLowerCase().includes(q) ||
+      item.questionBody?.toLowerCase().includes(q)
+    );
   });
+  const displayedReviews = (
+    groupByQuestion
+      ? [...filteredReviews].sort((a, b) => a.questionBody.localeCompare(b.questionBody))
+      : filteredReviews
+  ).slice(0, visibleLimit);
+
+  const exportCsv = () => {
+    const header = ['RollNo', 'Name', 'Topic', 'Type', 'Status', 'Suggested', 'Final', 'MaxMarks', 'Flags', 'TeacherNote', 'Transcript'];
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      header.join(','),
+      ...filteredReviews.map(r => [
+        r.rollNo, r.studentName, r.topic, r.questionType, r.status,
+        r.suggestedScore ?? '', r.finalScore ?? '', r.maxMarks,
+        (r.pointResults?.flags || []).join(';'), r.teacherNote ?? '', r.transcript ?? ''
+      ].map(esc).join(','))
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `speaking-reviews-${activeExamId}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBulkApproveClean = async () => {
+    if (cleanReviewables.length === 0) return;
+    if (!confirm(`Confirm suggested scores for ${cleanReviewables.length} unflagged answer(s)?`)) return;
+    setBulkApproving(true);
+    let ok = 0;
+    try {
+      for (const item of cleanReviewables) {
+        await api.put(`/admin/speaking/${item.id}/review`, { finalScore: Number(item.suggestedScore) });
+        ok += 1;
+      }
+      setFeedback({ type: 'ok', msg: `Approved ${ok} clean answer(s).` });
+      queryClient.invalidateQueries({ queryKey: ['speakingReviews', activeExamId] });
+      queryClient.invalidateQueries({ queryKey: ['speakingScoringStatus', activeExamId] });
+    } catch (err: any) {
+      setFeedback({ type: 'err', msg: err?.message || `Approved ${ok}, then hit an error.` });
+    } finally {
+      setBulkApproving(false);
+    }
+  };
   const counts = statusData?.counts || { pending: 0, processing: 0, review: 0, final: 0, failed: 0, total: 0 };
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-[#2a2424]">Speaking Review</h1>
+          <div className="flex items-center space-x-2.5">
+            <h1 className="text-2xl font-bold text-[#2a2424]">Speaking Review</h1>
+            <button
+              type="button"
+              onClick={() => refetchScorerHealth()}
+              disabled={checkingScorer}
+              title="Click to check / wake Service 2"
+              className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full border border-red-100 bg-white text-xs font-medium text-[#2a2424]"
+            >
+              <span className={`w-2.5 h-2.5 rounded-full ${
+                scorerHealth?.status === 'online'
+                  ? 'bg-emerald-500'
+                  : scorerHealth?.status === 'sleeping'
+                  ? 'bg-red-500'
+                  : 'bg-neutral-300'
+              }`}></span>
+              <span>
+                {scorerHealth?.status === 'online'
+                  ? `Service 2 Online${scorerHealth.memoryMb ? ` (${scorerHealth.memoryMb.rss} MB)` : ''}`
+                  : scorerHealth?.status === 'sleeping'
+                  ? 'Service 2 Sleeping'
+                  : 'Local Mode'}
+              </span>
+            </button>
+          </div>
           <p className="text-sm text-neutral-500">
             Start post-exam scoring, inspect flagged transcripts &amp; audio, and confirm every final score before publishing.
           </p>
@@ -184,52 +305,136 @@ export default function SpeakingReviewView() {
         ))}
       </div>
 
-      {/* Filter Tabs + Retry Failed */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          {([
-            { id: 'all', label: `All (${reviews.length})` },
-            { id: 'flagged', label: `Flagged (${reviews.filter(r => (r.pointResults?.flags?.length || 0) > 0).length})` },
-            { id: 'review', label: `Needs Review (${counts.review})` },
-            { id: 'final', label: `Final (${counts.final})` },
-            { id: 'failed', label: `Failed (${counts.failed})` }
-          ] as const).map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
-                statusFilter === tab.id
-                  ? 'bg-brand-600 text-white border-brand-600'
-                  : 'bg-white text-[#2a2424] border-red-100 hover:bg-red-50'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+      {/* Overall % Complete Progress Bar + Calibration + Utility Actions */}
+      {counts.total > 0 && (
+        <div className="bg-white border border-red-100 rounded-xl p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[#2a2424]">
+              Scoring &amp; Review Progress: {counts.final} / {counts.total} finalized ({Math.round((counts.final / counts.total) * 100)}%)
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {calibration?.reviewedPairs > 0 && (
+                <span className="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-red-100 font-medium">
+                  Model agreement: {calibration.exactMatchPct}% (avg Δ {calibration.avgAbsDelta})
+                </span>
+              )}
+              <button type="button" onClick={() => batchJudgeMutation.mutate()} disabled={batchJudgeMutation.isPending} className="btn-soft btn-sm">
+                {batchJudgeMutation.isPending ? 'Judging...' : 'Bulk LLM Judge'}
+              </button>
+              <button type="button" onClick={exportCsv} className="btn-secondary btn-sm">Export CSV</button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm('Delete all stored speaking audio backups for this exam to free Neon storage? Transcripts and scores are kept.')) {
+                    deleteAudioMutation.mutate();
+                  }
+                }}
+                disabled={deleteAudioMutation.isPending}
+                className="btn-danger btn-sm"
+              >
+                {deleteAudioMutation.isPending ? 'Deleting...' : 'Clean Audio'}
+              </button>
+            </div>
+          </div>
+          <div className="w-full h-2 bg-red-50 rounded-full overflow-hidden border border-red-100">
+            <div
+              className="h-full bg-emerald-500 transition-all"
+              style={{ width: `${Math.min(100, Math.round((counts.final / Math.max(counts.total, 1)) * 100))}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Search + Filter Tabs + Bulk Actions (scales to 100+ students) */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-2">
+            {([
+              { id: 'all', label: `All (${reviews.length})` },
+              { id: 'flagged', label: `Flagged (${reviews.filter(r => (r.pointResults?.flags?.length || 0) > 0).length})` },
+              { id: 'review', label: `Needs Review (${counts.review})` },
+              { id: 'final', label: `Final (${counts.final})` },
+              { id: 'failed', label: `Failed (${counts.failed})` }
+            ] as const).map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => { setStatusFilter(tab.id); setVisibleLimit(20); }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors ${
+                  statusFilter === tab.id
+                    ? 'bg-brand-600 text-white border-brand-600'
+                    : 'bg-white text-[#2a2424] border-red-100 hover:bg-red-50'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {cleanReviewables.length > 0 && (
+              <button
+                type="button"
+                onClick={handleBulkApproveClean}
+                disabled={bulkApproving}
+                className="btn-soft btn-sm"
+              >
+                {bulkApproving ? 'Approving...' : `Approve Clean (${cleanReviewables.length})`}
+              </button>
+            )}
+            {counts.failed > 0 && (
+              <button
+                type="button"
+                onClick={() => retryFailedMutation.mutate()}
+                disabled={retryFailedMutation.isPending}
+                className="btn-secondary btn-sm"
+              >
+                {retryFailedMutation.isPending ? 'Retrying...' : `Retry Failed (${counts.failed})`}
+              </button>
+            )}
+          </div>
         </div>
 
-        {counts.failed > 0 && (
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => { setSearchQuery(e.target.value); setVisibleLimit(20); }}
+            placeholder="Search by roll number, student name, topic, or question..."
+            className="w-full max-w-md px-3.5 py-2 border border-red-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-500"
+          />
           <button
             type="button"
-            onClick={() => retryFailedMutation.mutate()}
-            disabled={retryFailedMutation.isPending}
-            className="btn-secondary btn-sm"
+            onClick={() => setGroupByQuestion(g => !g)}
+            className={groupByQuestion ? 'btn-soft btn-sm border-brand-500' : 'btn-secondary btn-sm'}
           >
-            {retryFailedMutation.isPending ? 'Retrying...' : `Retry Failed (${counts.failed})`}
+            {groupByQuestion ? 'Grouped by Question' : 'Group by Question'}
           </button>
-        )}
+          <div className="flex items-center space-x-1 text-xs">
+            <span className="text-neutral-500">Speed:</span>
+            {[1, 1.25, 1.5, 2].map(rate => (
+              <button
+                key={rate}
+                type="button"
+                onClick={() => setPlaybackRate(rate)}
+                className={`px-2 py-1 rounded border font-mono ${playbackRate === rate ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-[#2a2424] border-red-100'}`}
+              >
+                {rate}x
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {isLoading ? (
         <div className="text-sm text-neutral-500">Loading spoken answers...</div>
-      ) : filteredReviews.length === 0 ? (
+      ) : displayedReviews.length === 0 ? (
         <div className="bg-white border border-red-100 rounded-xl p-8 text-center text-neutral-500 text-sm">
           No spoken answers match this filter.
         </div>
       ) : (
         <div className="space-y-4">
-          {filteredReviews.map(item => {
+          {displayedReviews.map(item => {
             const flags = item.pointResults?.flags || [];
             const draftVal =
               draftScores[item.id] !== undefined
@@ -286,10 +491,16 @@ export default function SpeakingReviewView() {
                   )}
                 </div>
 
-                {/* Audio Player */}
+                {/* Audio Player with Playback Speed */}
                 {item.audioKey && (
                   <div>
-                    <audio controls src={apiUrl(`/admin/speaking/${item.id}/audio`)} className="w-full max-w-md h-9" />
+                    <audio
+                      controls
+                      src={apiUrl(`/admin/speaking/${item.id}/audio`)}
+                      onPlay={e => { e.currentTarget.playbackRate = playbackRate; }}
+                      onLoadedMetadata={e => { e.currentTarget.playbackRate = playbackRate; }}
+                      className="w-full max-w-md h-9"
+                    />
                   </div>
                 )}
 
@@ -332,8 +543,28 @@ export default function SpeakingReviewView() {
                     )}
                   </div>
 
-                  <div className="flex items-center space-x-2">
-                    <label className="text-xs font-medium text-neutral-600">Final Score (0–{item.maxMarks}):</label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { label: '0', val: 0 },
+                      { label: 'Half', val: Math.round((item.maxMarks / 2) * 100) / 100 },
+                      { label: 'Full', val: item.maxMarks }
+                    ].map(preset => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setDraftScores(prev => ({ ...prev, [item.id]: String(preset.val) }))}
+                        className="px-2 py-1 text-xs rounded border border-red-200 bg-white hover:bg-red-50 font-medium"
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                    <input
+                      type="text"
+                      value={draftNotes[item.id] ?? item.teacherNote ?? ''}
+                      onChange={e => setDraftNotes(prev => ({ ...prev, [item.id]: e.target.value }))}
+                      placeholder="Note (optional)"
+                      className="w-36 border border-red-200 rounded-lg px-2 py-1 text-xs"
+                    />
                     <input
                       type="number"
                       step="0.5"
@@ -352,7 +583,11 @@ export default function SpeakingReviewView() {
                           setFeedback({ type: 'err', msg: `Score must be between 0 and ${item.maxMarks}.` });
                           return;
                         }
-                        confirmScore.mutate({ id: item.id, finalScore: val });
+                        confirmScore.mutate({
+                          id: item.id,
+                          finalScore: val,
+                          teacherNote: draftNotes[item.id] ?? item.teacherNote ?? undefined
+                        });
                       }}
                       className="btn-primary btn-sm"
                     >
@@ -363,6 +598,17 @@ export default function SpeakingReviewView() {
               </div>
             );
           })}
+          {filteredReviews.length > visibleLimit && (
+            <div className="text-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit(l => l + 20)}
+                className="btn-secondary btn-md"
+              >
+                Show More ({filteredReviews.length - visibleLimit} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

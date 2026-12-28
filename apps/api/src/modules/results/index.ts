@@ -327,10 +327,16 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
       recommendation: `Revise ${t.topic}${t.subtopic ? ` → ${t.subtopic}` : ''}`
     }));
 
-  // Wrong questions
+  // Load MCQ, speaking, and typing answers so PDF reports and student drilldowns never mark answered non-MCQ questions as unanswered
   const qOrder = attempt.questionOrder as { qid: string; options: string[] }[];
-  const userAnswers = await db.select().from(schema.answers).where(eq(schema.answers.attemptId, attempt.id));
+  const [userAnswers, spokenRows, typingRows] = await Promise.all([
+    db.select().from(schema.answers).where(eq(schema.answers.attemptId, attempt.id)),
+    db.select().from(schema.spokenAnswers).where(eq(schema.spokenAnswers.attemptId, attempt.id)),
+    db.select().from(schema.typingAnswers).where(eq(schema.typingAnswers.attemptId, attempt.id)).catch(() => [])
+  ]);
   const ansMap = new Map(userAnswers.map(a => [a.questionId, a.chosen]));
+  const spokenMap = new Map(spokenRows.map(s => [s.questionId, s]));
+  const typingMap = new Map(typingRows.map(t => [t.questionId, t]));
 
   const qIds = qOrder.map(q => q.qid);
   const questions = qIds.length > 0
@@ -346,8 +352,47 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
     const q = qMap.get(item.qid);
     if (!q) continue;
 
+    const qType = q.type || 'mcq';
+    const marks = Number(q.marks || 1);
     const chosen = ansMap.get(q.id) || null;
-    const isCorrect = chosen && q.correct ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
+    const sp = spokenMap.get(q.id);
+    const tp = typingMap.get(q.id);
+
+    let studentAnswerValue: string | null = chosen;
+    let isCorrect = false;
+    let marksAwarded = 0;
+
+    if (qType === 'speak') {
+      if (sp) {
+        studentAnswerValue = sp.transcript?.trim()
+          ? sp.transcript.trim()
+          : (sp.audioKey ? '[Audio recorded]' : '[Spoken response submitted]');
+        const awarded = sp.status === 'final' && sp.finalScore != null
+          ? Number(sp.finalScore)
+          : sp.suggestedScore != null
+          ? Number(sp.suggestedScore)
+          : 0;
+        marksAwarded = awarded;
+        isCorrect = marks > 0 ? awarded >= marks * 0.5 : awarded > 0;
+      } else {
+        studentAnswerValue = null;
+      }
+    } else if (qType === 'typing') {
+      if (tp) {
+        studentAnswerValue = `${tp.typedText} (${tp.wpm} WPM, ${tp.accuracyPct}% acc)`;
+        marksAwarded = Number(((Number(tp.accuracyPct || 0) / 100) * marks).toFixed(2));
+        isCorrect = Number(tp.accuracyPct || 0) >= 50;
+      } else {
+        studentAnswerValue = null;
+      }
+    } else {
+      isCorrect = chosen && q.correct ? chosen.toLowerCase() === q.correct.toLowerCase() : false;
+      const negative = exam.negativeMarking ? Number(q.negative || 0) : 0;
+      marksAwarded = isCorrect ? marks : (chosen ? -negative : 0);
+      if (qType === 'choose_explain' && sp) {
+        studentAnswerValue = `${chosen ?? ''}${sp.transcript?.trim() ? ` — ${sp.transcript.trim()}` : ''}`.trim() || chosen;
+      }
+    }
 
     if (!isCorrect) {
       wrongQuestions.push({
@@ -357,8 +402,8 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
         bodyMd: q.bodyMd,
         codeSnippet: q.codeSnippet,
         codeLang: q.codeLang,
-        studentAnswer: chosen,
-        correctAnswer: q.correct || '',
+        studentAnswer: studentAnswerValue,
+        correctAnswer: q.correct || (qType === 'speak' ? 'Teacher rubric / key points' : qType === 'typing' ? 'Exact passage match' : ''),
         explanationMd: q.explanationMd
       });
     }
@@ -372,10 +417,6 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
       return { key: optKey, text };
     });
 
-    const marks = Number(q.marks || 1);
-    const negative = exam.negativeMarking ? Number(q.negative || 0) : 0;
-    const marksAwarded = isCorrect ? marks : (chosen ? -negative : 0);
-
     allQuestions.push({
       questionId: q.id,
       index: idx + 1,
@@ -385,8 +426,8 @@ export async function getStudentAnalysis(examId: string, studentId: string): Pro
       codeSnippet: q.codeSnippet,
       codeLang: q.codeLang,
       options,
-      studentAnswer: chosen,
-      correctAnswer: q.correct || '',
+      studentAnswer: studentAnswerValue,
+      correctAnswer: q.correct || (qType === 'speak' ? 'Teacher rubric / key points' : qType === 'typing' ? 'Exact passage match' : ''),
       isCorrect,
       marksAwarded,
       explanationMd: q.explanationMd
