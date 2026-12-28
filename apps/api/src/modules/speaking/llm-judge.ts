@@ -1,6 +1,6 @@
 import { KeyPoint } from '@elite/shared';
 
-export type LlmJudgeProvider = 'gemini' | 'groq' | 'openrouter' | 'disabled';
+export type LlmJudgeProvider = 'openrouter' | 'groq' | 'disabled';
 
 export interface LlmJudgePointResult {
   text: string;
@@ -25,9 +25,8 @@ export interface BatchJudgeItem {
 }
 
 const DEFAULT_MODELS: Record<Exclude<LlmJudgeProvider, 'disabled'>, string> = {
-  gemini: 'gemini-3.1-flash-lite',
-  groq: 'openai/gpt-oss-20b',
-  openrouter: 'meta-llama/llama-3.3-70b-instruct:free'
+  openrouter: 'openrouter/free',
+  groq: 'openai/gpt-oss-20b'
 };
 
 export function getLlmJudgeConfig(): {
@@ -37,7 +36,7 @@ export function getLlmJudgeConfig(): {
 } {
   const raw = (process.env.LLM_JUDGE_PROVIDER || 'disabled').toLowerCase();
   const provider: LlmJudgeProvider =
-    raw === 'gemini' || raw === 'groq' || raw === 'openrouter' ? raw : 'disabled';
+    raw === 'openrouter' || raw === 'groq' ? raw : 'disabled';
   const apiKey = process.env.LLM_JUDGE_API_KEY || '';
   const model = process.env.LLM_JUDGE_MODEL || (provider === 'disabled' ? '' : DEFAULT_MODELS[provider]);
   return { provider, apiKey, model };
@@ -124,76 +123,41 @@ async function callLlmProvider(
     let rawJsonText = '';
     let status = 0;
 
-    if (provider === 'gemini') {
-      const url = 'https://generativelanguage.googleapis.com/v1beta/interactions';
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          input: prompt
-        })
-      });
-      status = res.status;
-      if (res.ok) {
-        const data = (await res.json()) as {
-          output_text?: string;
-          steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }>;
-          outputs?: Array<{ type?: string; text?: string }>;
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const stepTexts = (data?.steps || [])
-          .filter(s => s?.type === 'model_output')
-          .flatMap(s => s?.content || [])
-          .filter(c => c?.type === 'text' && typeof c.text === 'string')
-          .map(c => c.text as string);
-        const outputTexts = (data?.outputs || [])
-          .filter(o => o?.type === 'text' && typeof o.text === 'string')
-          .map(o => o.text as string);
-        rawJsonText =
-          stepTexts.join('\n') ||
-          outputTexts.join('\n') ||
-          data?.output_text ||
-          data?.candidates?.[0]?.content?.parts?.[0]?.text ||
-          '';
-      }
-    } else {
-      const endpoint = provider === 'groq'
-        ? 'https://api.groq.com/openai/v1/chat/completions'
-        : 'https://openrouter.ai/api/v1/chat/completions';
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      };
-      if (provider === 'openrouter') {
-        headers['HTTP-Referer'] = process.env.APP_URL || 'https://elite-mock-test.local';
-        headers['X-Title'] = 'Elite Mock Test Scorer';
-      }
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
-          model,
-          temperature: 0,
-          response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content: prompt }]
-        })
-      });
-      status = res.status;
-      if (res.ok) {
-        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        rawJsonText = data?.choices?.[0]?.message?.content || '';
-      }
+    const endpoint = provider === 'groq'
+      ? 'https://api.groq.com/openai/v1/chat/completions'
+      : 'https://openrouter.ai/api/v1/chat/completions';
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`
+    };
+    if (provider === 'openrouter') {
+      headers['HTTP-Referer'] = process.env.APP_URL || 'https://mocktest-51hb.onrender.com';
+      headers['X-Title'] = 'Elite Mock Test Scorer';
+    }
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        messages: [{ role: 'user', content: prompt }]
+      })
+    });
+    status = res.status;
+    if (res.ok) {
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      rawJsonText = data?.choices?.[0]?.message?.content || '';
     }
 
     if (!rawJsonText.trim()) return { status, json: null, provider, model };
     const cleaned = rawJsonText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    return { status, json: JSON.parse(cleaned) as Record<string, unknown>, provider, model };
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    const jsonSlice = firstBrace !== -1 && lastBrace > firstBrace
+      ? cleaned.slice(firstBrace, lastBrace + 1)
+      : cleaned;
+    return { status, json: JSON.parse(jsonSlice) as Record<string, unknown>, provider, model };
   } catch {
     return { status: 0, json: null, provider, model };
   } finally {

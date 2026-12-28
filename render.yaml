@@ -66,13 +66,13 @@ services:
         sync: false
       - key: RESEND_FROM
         sync: false
-      # Optional Pass 2 LLM Judge (gemini | groq | openrouter | disabled)
+      # Optional Pass 2 LLM Judge (openrouter | groq | disabled)
       - key: LLM_JUDGE_PROVIDER
-        value: disabled
+        value: openrouter
       - key: LLM_JUDGE_API_KEY
         sync: false
       - key: LLM_JUDGE_MODEL
-        value: gemini-3.1-flash-lite # or openai/gpt-oss-20b (groq), meta-llama/llama-3.3-70b-instruct:free (openrouter)
+        value: openrouter/free # or openai/gpt-oss-20b (groq)
       # Neon Object Storage (PDF report cache + speaking audio backups)
       - key: AWS_ENDPOINT_URL_S3
         sync: false
